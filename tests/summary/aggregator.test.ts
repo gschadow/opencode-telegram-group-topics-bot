@@ -642,6 +642,44 @@ describe("summary/aggregator", () => {
     expect(onThinking).toHaveBeenCalledWith("session-1", "Let me think about this...");
   });
 
+  it("drops late reasoning for a message that already completed", async () => {
+    const onThinking = vi.fn();
+    summaryAggregator.setOnThinking(onThinking);
+    summaryAggregator.setSession("session-1");
+
+    summaryAggregator.processEvent({
+      type: "message.updated",
+      properties: {
+        info: {
+          id: "message-late-reasoning",
+          sessionID: "session-1",
+          role: "assistant",
+          time: { created: Date.now(), completed: Date.now() },
+        },
+      },
+    } as unknown as Event);
+
+    summaryAggregator.processEvent({
+      type: "message.part.updated",
+      properties: {
+        part: {
+          id: "part-reasoning-late",
+          sessionID: "session-1",
+          messageID: "message-late-reasoning",
+          type: "reasoning",
+          text: "Reasoning that arrived after the answer",
+          time: { start: Date.now() },
+        },
+      },
+    } as unknown as Event);
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    // A late reasoning part must never open a new thinking message below the
+    // already delivered final answer.
+    expect(onThinking).not.toHaveBeenCalled();
+  });
+
   it("does not send thinking callback when no reasoning part arrives", async () => {
     const onThinking = vi.fn();
     summaryAggregator.setOnThinking(onThinking);

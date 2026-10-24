@@ -195,7 +195,14 @@ describe("bot/streaming/live-stream", () => {
 
     const sendText = vi.fn().mockResolvedValue(200);
     const editText = vi.fn().mockResolvedValue(undefined);
-    const stream = new LiveStream({ sendText, editText, throttleMs: 50 });
+    // A window larger than the thinking text keeps the incremental-commit path
+    // under test (the default window would cap the block below the limit).
+    const stream = new LiveStream({
+      sendText,
+      editText,
+      throttleMs: 50,
+      thinkingMaxChars: 100_000,
+    });
 
     // One giant thinking line that already exceeds one Telegram message.
     const bigThinking = "x".repeat(4200);
@@ -492,5 +499,61 @@ describe("bot/streaming/live-stream", () => {
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
+  });
+
+  it("does not emit a new message after the final answer (late thinking)", async () => {
+    vi.useFakeTimers();
+
+    const sendText = vi.fn().mockResolvedValue(201);
+    const editText = vi.fn().mockResolvedValue(undefined);
+    const stream = new LiveStream({ sendText, editText, throttleMs: 50 });
+
+    // The answer was delivered as a separate message (in-place finalization did
+    // not apply), so the stream lane is empty when this late thinking arrives.
+    await stream.showThinking("s1", "late reasoning about the finished turn");
+    await stream.cleanupAfterFinalDelivery("s1");
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(sendText).not.toHaveBeenCalled();
+  });
+
+  it("cancels a pending rate-limit retry when the final answer is delivered", async () => {
+    vi.useFakeTimers();
+
+    const rateLimitError = { parameters: { retry_after: 30 } };
+    const sendText = vi.fn().mockRejectedValueOnce(rateLimitError).mockResolvedValue(202);
+    const editText = vi.fn().mockResolvedValue(undefined);
+    const stream = new LiveStream({ sendText, editText, throttleMs: 50 });
+
+    await stream.showThinking("s1", "thinking before the answer");
+    await vi.advanceTimersByTimeAsync(50);
+    expect(sendText).toHaveBeenCalledTimes(1);
+
+    await stream.cleanupAfterFinalDelivery("s1");
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    // The retry timer must not resurrect the leftover thinking below the answer.
+    expect(sendText).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps only the tail of very long thinking in the streamed message", async () => {
+    vi.useFakeTimers();
+
+    const sendText = vi.fn().mockResolvedValue(203);
+    const editText = vi.fn().mockResolvedValue(undefined);
+    const stream = new LiveStream({
+      sendText,
+      editText,
+      throttleMs: 50,
+      thinkingMaxChars: 80,
+    });
+
+    const longThinking = Array.from({ length: 40 }, (_, index) => `thought ${index}`).join("\n");
+    await stream.showThinking("s1", longThinking);
+    await vi.advanceTimersByTimeAsync(50);
+
+    const sentText = sendText.mock.calls[0]?.[1] as string;
+    expect(sentText).toContain("thought 39");
+    expect(sentText).not.toContain("thought 0\n");
   });
 });

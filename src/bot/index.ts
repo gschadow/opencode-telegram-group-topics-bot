@@ -477,7 +477,7 @@ const sessionOutputCoordinator = new SessionOutputCoordinator({
         return;
       }
 
-      logger.debug("[Bot] Agent started thinking");
+      logger.debug("[Bot] Agent started thinking", { sessionId });
       await liveStream.showThinking(sessionId, thinkingText || t("bot.thinking"));
     },
     onSessionError: async ({ sessionId, message }) => {
@@ -849,6 +849,7 @@ async function sendSessionDocumentMessage(
 
 const liveStream = new LiveStream({
   throttleMs: config.bot.responseStreamThrottleMs,
+  thinkingMaxChars: config.bot.thinkingMaxChars,
   sendText: async (
     sessionId: string,
     text: string,

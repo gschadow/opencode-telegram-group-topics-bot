@@ -1,4 +1,8 @@
-import { buildThinkingMessage, hasOnlyThinkingLine } from "../utils/thinking-message.js";
+import {
+  DEFAULT_THINKING_MAX_CHARS,
+  buildThinkingMessage,
+  hasOnlyThinkingLine,
+} from "../utils/thinking-message.js";
 import { logger } from "../../utils/logger.js";
 import type { TelegramTextFormat } from "../utils/telegram-text.js";
 import type { TelegramRenderedPart } from "../../telegram/render/types.js";
@@ -51,6 +55,7 @@ interface LiveStreamOptions {
   ) => Promise<void>;
   deleteText?: (sessionId: string, messageId: number) => Promise<void>;
   throttleMs?: number;
+  thinkingMaxChars?: number;
 }
 
 interface AssistantEntry {
@@ -270,6 +275,7 @@ export class LiveStream {
   private readonly editRenderedPart;
   private readonly deleteText;
   private readonly throttleMs: number;
+  private readonly thinkingMaxChars: number;
   private readonly states = new Map<string, SessionState>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly sessionTasks = new Map<string, Promise<void>>();
@@ -280,6 +286,7 @@ export class LiveStream {
     this.editRenderedPart = options.editRenderedPart;
     this.deleteText = options.deleteText;
     this.throttleMs = options.throttleMs ?? DEFAULT_THROTTLE_MS;
+    this.thinkingMaxChars = options.thinkingMaxChars ?? DEFAULT_THINKING_MAX_CHARS;
   }
 
   async updateAssistant(
@@ -594,16 +601,27 @@ export class LiveStream {
 
     this.clearTimer(sessionId);
     await this.enqueueTask(sessionId, async () => {
-      await this.flushSessionState(sessionId);
+      // The final answer is already delivered: from here on only in-place edits
+      // of an existing stream message are allowed. Anything that would create a
+      // new message lands below the answer, i.e. out of order.
+      await this.flushSessionState(sessionId, false);
+
+      // A flush can leave a retry timer behind (rate limit / failed send); that
+      // timer would otherwise fire after the answer and emit the leftover.
+      this.clearTimer(sessionId);
 
       const latestState = this.states.get(sessionId);
-      if (!latestState || latestState.messageId === null) {
-        if (latestState && this.deleteText) {
+      if (!latestState) {
+        return;
+      }
+
+      if (latestState.messageId === null) {
+        if (this.deleteText) {
           for (const archivedMessageId of latestState.assistant.archivedMessageIds) {
             await this.deleteText(sessionId, archivedMessageId);
           }
-          latestState.assistant.archivedMessageIds = [];
         }
+        this.resetTurnState(latestState, latestState.assistant.replaySuppressionPrefix);
         return;
       }
 
@@ -626,9 +644,7 @@ export class LiveStream {
         if (this.deleteText) {
           await this.deleteText(sessionId, latestState.messageId);
         }
-        latestState.messageId = null;
-        latestState.lastSentText = "";
-        latestState.entries = [];
+        this.resetTurnState(latestState, latestState.assistant.replaySuppressionPrefix);
         return;
       }
 
@@ -646,6 +662,28 @@ export class LiveStream {
         archivedMessageIds: [],
       };
     });
+  }
+
+  /**
+   * Drops everything that belongs to the turn that just finished. Combined with
+   * cancelling the flush timer this is what guarantees that no leftover
+   * thinking/tool entry can be sent *after* the final answer.
+   */
+  private resetTurnState(
+    state: SessionState,
+    replaySuppressionPrefix: string | null = null,
+  ): void {
+    state.messageId = null;
+    state.lastSentText = "";
+    state.entries = [];
+    state.service = { thinkingText: null, thinkingCommittedLength: 0, updates: [] };
+    state.assistant = {
+      messageId: null,
+      fullText: "",
+      committedLength: 0,
+      replaySuppressionPrefix,
+      archivedMessageIds: [],
+    };
   }
 
   async clearSession(sessionId: string, reason: string): Promise<void> {
@@ -760,7 +798,12 @@ export class LiveStream {
   }
 
   private syncThinkingEntry(state: SessionState): void {
-    const fullRendered = buildThinkingMessage(state.service.thinkingText, []);
+    const thinkingText = state.service.thinkingText?.trim() ?? "";
+    // The rendered block is a rolling tail window, so its beginning changes as
+    // the reasoning grows. Once a window is active the committed-length slice is
+    // meaningless — always render the whole (bounded) window instead.
+    const truncated = thinkingText.length > this.thinkingMaxChars;
+    const fullRendered = buildThinkingMessage(thinkingText, [], this.thinkingMaxChars);
     const existingIndex = state.entries.findIndex(
       (entry) => entry.kind === "service" && entry.replaceKey === THINKING_PREFIX,
     );
@@ -775,7 +818,9 @@ export class LiveStream {
     // Only render the uncommitted tail. Thinking is a growing message: the
     // committed prefix is archived in earlier rolled messages and must not be
     // re-sent on every update (which caused duplicated thinking blocks).
-    const committed = Math.min(state.service.thinkingCommittedLength, fullRendered.length);
+    const committed = truncated
+      ? 0
+      : Math.min(state.service.thinkingCommittedLength, fullRendered.length);
     const visible = fullRendered.slice(committed).trimStart();
     if (!visible) {
       return;
@@ -892,7 +937,7 @@ export class LiveStream {
     );
   }
 
-  private async flushSessionState(sessionId: string): Promise<void> {
+  private async flushSessionState(sessionId: string, allowNewMessage = true): Promise<void> {
     const state = this.states.get(sessionId);
     if (!state) {
       return;
@@ -907,6 +952,12 @@ export class LiveStream {
 
       if (text.length <= TELEGRAM_MESSAGE_LIMIT) {
         if (state.messageId === null) {
+          if (!allowNewMessage) {
+            // Final delivery already happened — creating a message now would
+            // place old thinking/tool content below the answer.
+            return;
+          }
+
           try {
             logger.debug("[LiveStream] Sending new stream message", {
               sessionId,
@@ -972,6 +1023,10 @@ export class LiveStream {
       const { sentEntries, remainingEntries } = splitEntriesForLimit(state.entries);
       const prefixText = renderAndConvertEntries(sentEntries);
       if (!prefixText) {
+        return;
+      }
+
+      if (state.messageId === null && !allowNewMessage) {
         return;
       }
 

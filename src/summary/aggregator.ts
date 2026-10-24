@@ -268,6 +268,8 @@ class SummaryAggregator {
   private reasoningTexts: Map<string, string> = new Map();
   private reasoningHashes: Map<string, Set<string>> = new Map();
   private reasoningPartIds: Map<string, string> = new Map();
+  /** Messages whose assistant turn is already finished (time.completed seen). */
+  private completedMessageKeys: Set<string> = new Set();
   private partTypesByPartId: Map<string, string> = new Map();
   private messageBootstrappedFromDeltas: Set<string> = new Set();
   private partHashes: Map<string, Set<string>> = new Map();
@@ -610,6 +612,12 @@ class SummaryAggregator {
       this.clearCompletionTimer(messageKey);
     }
 
+    for (const messageKey of Array.from(this.completedMessageKeys)) {
+      if (messageKey.startsWith(`${sessionId}:`)) {
+        this.completedMessageKeys.delete(messageKey);
+      }
+    }
+
     for (const [trackedSessionId, parentSessionId] of Array.from(
       this.trackedSessionParents.entries(),
     )) {
@@ -644,6 +652,7 @@ class SummaryAggregator {
     this.completionTimers.clear();
     this.processedToolStates.clear();
     this.thinkingFiredForMessages.clear();
+    this.completedMessageKeys.clear();
     this.subagentStates.clear();
     this.subagentOrderByParent.clear();
     this.subagentCardIdBySessionId.clear();
@@ -1067,6 +1076,10 @@ class SummaryAggregator {
       const time = assistantMessage.time;
 
       if (time?.completed) {
+        // Mark the message as finished *before* anything else: late reasoning
+        // events for it must never reach the Telegram stream.
+        this.completedMessageKeys.add(messageKey);
+
         // Extract and report tokens BEFORE onComplete so keyboard context is updated
         const assistantInfo = info as {
           cost?: number;
@@ -1155,6 +1168,17 @@ class SummaryAggregator {
     const messageInfo = this.messages.get(messageKey);
 
     if (part.type === "reasoning") {
+      // A reasoning update that arrives after the assistant message already
+      // completed would open a brand-new thinking message *below* the final
+      // answer — i.e. out of order. Reasoning for a finished message is done.
+      if (this.completedMessageKeys.has(messageKey)) {
+        logger.debug("[Aggregator] Dropping late reasoning update for completed message", {
+          sessionId: part.sessionID,
+          messageId: part.messageID,
+        });
+        return;
+      }
+
       const reasoningChunk = ((part as { text: string }).text || "").trim();
       if (reasoningChunk) {
         const prevPartId = this.reasoningPartIds.get(messageKey);
@@ -1380,6 +1404,14 @@ class SummaryAggregator {
     const partType = partID ? this.partTypesByPartId.get(partID) : undefined;
 
     if (partType === "reasoning") {
+      if (this.completedMessageKeys.has(messageKey)) {
+        logger.debug("[Aggregator] Dropping late reasoning delta for completed message", {
+          sessionID,
+          messageID,
+        });
+        return;
+      }
+
       const currentPartId = this.reasoningPartIds.get(messageKey);
       if (currentPartId !== partID) {
         this.reasoningPartIds.set(messageKey, partID);
@@ -1830,6 +1862,9 @@ class SummaryAggregator {
     this.lastStreamedMessageText.delete(messageKey);
     this.thinkingFiredForMessages.delete(messageKey);
     this.deltaTextLengthByPartId.delete(messageKey);
+    this.reasoningTexts.delete(messageKey);
+    this.reasoningHashes.delete(messageKey);
+    this.reasoningPartIds.delete(messageKey);
 
     logger.debug(
       `[Aggregator] Message completed cleanup: remaining messages=${this.currentMessageParts.size}`,
