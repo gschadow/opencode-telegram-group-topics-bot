@@ -6,6 +6,7 @@ const mocked = vi.hoisted(() => ({
   ensureActiveInlineMenuMock: vi.fn(),
   clearActiveInlineMenuMock: vi.fn(),
   selectAgentMock: vi.fn(),
+  writeSessionAgentMock: vi.fn(),
   getAvailableAgentsMock: vi.fn(),
   fetchCurrentAgentMock: vi.fn(),
   resolveProjectAgentMock: vi.fn(),
@@ -41,6 +42,16 @@ vi.mock("../../../src/agent/types.js", () => ({
 
 vi.mock("../../../src/model/manager.js", () => ({
   getStoredModel: mocked.getStoredModelMock,
+}));
+
+vi.mock("../../../src/model/session-state.js", () => ({
+  readSessionModel: mocked.getStoredModelMock,
+  readScopeSessionModel: mocked.getStoredModelMock,
+  writeSessionAgent: mocked.writeSessionAgentMock,
+}));
+
+vi.mock("../../../src/session/manager.js", () => ({
+  getCurrentSession: () => ({ id: "session-1", title: "Session", directory: "/repo/app" }),
 }));
 
 vi.mock("../../../src/variant/manager.js", () => ({
@@ -142,6 +153,7 @@ describe("bot/handlers/agent", () => {
     mocked.tMock.mockReset();
 
     mocked.ensureActiveInlineMenuMock.mockResolvedValue(true);
+    mocked.writeSessionAgentMock.mockResolvedValue(true);
     mocked.resolveProjectAgentMock.mockResolvedValue("build");
     mocked.getStoredModelMock.mockReturnValue({
       providerID: "openai",
@@ -172,7 +184,9 @@ describe("bot/handlers/agent", () => {
 
     expect(handled).toBe(true);
     expect(mocked.resolveProjectAgentMock).toHaveBeenCalledWith("missing-agent", "scope-1");
-    expect(mocked.selectAgentMock).toHaveBeenCalledWith("build", "scope-1");
+    // The agent belongs to the session: an explicit switch, not bot-side state.
+    expect(mocked.writeSessionAgentMock).toHaveBeenCalledWith("session-1", "build");
+    expect(mocked.selectAgentMock).not.toHaveBeenCalled();
     expect(mocked.keyboardUpdateAgentMock).toHaveBeenCalledWith("build", "scope-1");
     expect(mocked.createMainKeyboardMock).toHaveBeenCalledWith(
       "build",

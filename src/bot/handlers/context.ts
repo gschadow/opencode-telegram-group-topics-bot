@@ -1,7 +1,7 @@
 import { Context, InlineKeyboard } from "grammy";
 import { getCurrentSession } from "../../session/manager.js";
 import { opencodeClient } from "../../opencode/client.js";
-import { getStoredModel } from "../../model/manager.js";
+import { readSessionModel } from "../../model/session-state.js";
 import {
   clearActiveInlineMenu,
   ensureActiveInlineMenu,
@@ -141,18 +141,19 @@ export async function handleCompactConfirm(ctx: Context): Promise<boolean> {
       getChatActionThreadOptions(scope?.threadId ?? null),
     );
 
-    const storedModel = getStoredModel(scopeKey);
+    // The session owns the model; compaction runs on it.
+    const sessionModel = await readSessionModel(session.id, session.directory);
 
     logger.debug(
-      `[ContextHandler] Calling summarize with sessionID=${session.id}, directory=${session.directory}, model=${storedModel.providerID}/${storedModel.modelID}`,
+      `[ContextHandler] Calling summarize with sessionID=${session.id}, directory=${session.directory}, model=${sessionModel?.providerID ?? "-"}/${sessionModel?.modelID ?? "-"}`,
     );
 
     // Call summarize API (AI compaction)
     const { error } = await opencodeClient.session.summarize({
       sessionID: session.id,
       directory: session.directory,
-      providerID: storedModel.providerID,
-      modelID: storedModel.modelID,
+      providerID: sessionModel?.providerID,
+      modelID: sessionModel?.modelID,
     });
 
     if (error) {

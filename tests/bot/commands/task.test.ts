@@ -20,6 +20,8 @@ const mocked = vi.hoisted(() => ({
 
 vi.mock("../../../src/settings/manager.js", () => ({
   getCurrentProject: mocked.getCurrentProjectMock,
+  getScopedSessions: () => ({}),
+  getCurrentSession: () => undefined,
 }));
 
 vi.mock("../../../src/model/manager.js", () => ({

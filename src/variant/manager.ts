@@ -2,7 +2,6 @@
  * Variant Manager - manages model variants (reasoning modes)
  */
 import { opencodeClient } from "../opencode/client.js";
-import { getCurrentModel, setCurrentModel } from "../settings/manager.js";
 import { logger } from "../utils/logger.js";
 import type { VariantInfo } from "../model/types.js";
 
@@ -65,31 +64,6 @@ export async function getAvailableVariants(
   }
 }
 
-/**
- * Get current variant from settings
- * @returns Current variant ID (defaults to "default")
- */
-export function getCurrentVariant(scopeKey: string = "global"): string {
-  const currentModel = getCurrentModel(scopeKey);
-  return currentModel?.variant || "default";
-}
-
-/**
- * Set current variant in settings
- * @param variantId Variant ID to set
- */
-export function setCurrentVariant(variantId: string, scopeKey: string = "global"): void {
-  const currentModel = getCurrentModel(scopeKey);
-
-  if (!currentModel) {
-    logger.warn("[VariantManager] Cannot set variant: no current model");
-    return;
-  }
-
-  currentModel.variant = variantId;
-  setCurrentModel(currentModel, scopeKey);
-  logger.info(`[VariantManager] Variant set to: ${variantId}`);
-}
 
 /**
  * Format variant for button display

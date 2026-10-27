@@ -1,12 +1,13 @@
 import { Context, InlineKeyboard } from "grammy";
 import {
-  selectAgent,
   getAvailableAgents,
   fetchCurrentAgent,
   resolveProjectAgent,
 } from "../../agent/manager.js";
 import { getAgentDisplayName } from "../../agent/types.js";
-import { getStoredModel } from "../../model/manager.js";
+import { readSessionModel } from "../../model/session-state.js";
+import { writeSessionAgent } from "../../model/session-state.js";
+import { getCurrentSession } from "../../session/manager.js";
 import { formatVariantForButton } from "../../variant/manager.js";
 import { logger } from "../../utils/logger.js";
 import { createMainKeyboard } from "../utils/keyboard.js";
@@ -58,14 +59,34 @@ export async function handleAgentSelect(ctx: Context): Promise<boolean> {
     const requestedAgent = callbackQuery.data.replace("agent:", "");
     const agentName = await resolveProjectAgent(requestedAgent, scopeKey);
 
-    // Select agent and persist
-    selectAgent(agentName, scopeKey);
+    // The agent belongs to the session: persist the switch in the backend.
+    const session = getCurrentSession(scopeKey);
+
+    if (!session) {
+      clearActiveInlineMenu("agent_select_no_session", scopeKey);
+      await ctx
+        .answerCallbackQuery({ text: t("model.no_session_callback"), show_alert: true })
+        .catch(() => {});
+      return true;
+    }
+
+    const applied = await writeSessionAgent(session.id, agentName);
+
+    if (!applied) {
+      await ctx.answerCallbackQuery({ text: t("agent.change_error_callback"), show_alert: true }).catch(() => {});
+      return true;
+    }
 
     // Update keyboard manager state
     keyboardManager.updateAgent(agentName, scopeKey);
 
-    // Update Reply Keyboard with new agent, current model, and context
-    const currentModel = getStoredModel(scopeKey);
+    // Reply keyboard is driven by the session's model (report only).
+    const currentModel =
+      (await readSessionModel(session.id, session.directory)) ?? {
+        providerID: "",
+        modelID: "",
+        variant: "default",
+      };
     const contextInfo =
       pinnedMessageManager.getContextInfo(scopeKey) ??
       (pinnedMessageManager.getContextLimit(scopeKey) > 0

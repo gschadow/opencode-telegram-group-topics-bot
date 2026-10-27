@@ -7,7 +7,6 @@ import {
   TOPIC_SESSION_STATUS,
   getCurrentProject,
   setCurrentAgent,
-  setCurrentModel,
   setCurrentProject,
 } from "../../settings/manager.js";
 import { clearAllInteractionState } from "../../interaction/cleanup.js";
@@ -235,7 +234,6 @@ export function createNewCommand(deps: NewCommandDeps) {
       setCurrentProject(currentProject, topicScopeKey);
       setCurrentSession(sessionInfo, topicScopeKey);
       setCurrentAgent(await resolveProjectAgent(getStoredAgent(scopeKey), scopeKey), topicScopeKey);
-      setCurrentModel(getStoredModel(scopeKey), topicScopeKey);
 
       registerTopicSessionBinding({
         scopeKey: topicScopeKey,
@@ -307,32 +305,17 @@ export function createNewCommand(deps: NewCommandDeps) {
           ...getThreadSendOptions(topicThreadId),
         });
 
-        const promptModel = getStoredModel(topicScopeKey);
-        const promptAgent = await resolveProjectAgent(getStoredAgent(topicScopeKey), topicScopeKey);
+        // A fresh session inherits model and agent from the project
+        // configuration; the bot never pushes its own values into a session.
         const promptOptions: {
           sessionID: string;
           directory: string;
           parts: TextPartInput[];
-          model?: { providerID: string; modelID: string };
-          agent?: string;
-          variant?: string;
         } = {
           sessionID: session.id,
           directory: currentProject.worktree,
           parts: [{ type: "text", text: initialPrompt }],
-          agent: promptAgent,
         };
-
-        if (promptModel.providerID && promptModel.modelID) {
-          promptOptions.model = {
-            providerID: promptModel.providerID,
-            modelID: promptModel.modelID,
-          };
-
-          if (promptModel.variant) {
-            promptOptions.variant = promptModel.variant;
-          }
-        }
 
         safeBackgroundTask({
           taskName: "new.session.promptAsync",

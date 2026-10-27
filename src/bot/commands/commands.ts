@@ -11,8 +11,6 @@ import { ingestSessionInfoForCache } from "../../session/cache-manager.js";
 import { interactionManager } from "../../interaction/manager.js";
 import type { InteractionState } from "../../interaction/types.js";
 import { summaryAggregator } from "../../summary/aggregator.js";
-import { getStoredAgent, resolveProjectAgent } from "../../agent/manager.js";
-import { getStoredModel } from "../../model/manager.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
 import { logger } from "../../utils/logger.js";
 import { t } from "../../i18n/index.js";
@@ -436,14 +434,6 @@ async function executeCommand(
   await deps.ensureEventSubscription(session.directory);
   summaryAggregator.setSession(session.id);
 
-  const scopeKey = getScopeKeyFromContext(ctx);
-  const currentAgent = await resolveProjectAgent(getStoredAgent(scopeKey), scopeKey);
-  const storedModel = getStoredModel(scopeKey);
-  const model =
-    storedModel.providerID && storedModel.modelID
-      ? `${storedModel.providerID}/${storedModel.modelID}`
-      : undefined;
-
   safeBackgroundTask({
     taskName: "session.command",
     task: () =>
@@ -452,9 +442,6 @@ async function executeCommand(
         directory: session.directory,
         command: params.commandName,
         arguments: args,
-        agent: currentAgent,
-        model,
-        variant: storedModel.variant,
       }),
     onSuccess: ({ error }) => {
       if (error) {

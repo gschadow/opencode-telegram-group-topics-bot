@@ -109,6 +109,7 @@ export const en = {
   "status.line.uptime_sec": "Uptime: {seconds} sec",
   "status.line.mode": "Agent: {mode}",
   "status.line.model": "Model: {model}",
+  "status.model_not_set": "project default (not set yet)",
   "status.line.cost": "Cost: ${cost}",
   "status.line.tokens": "Tokens: {tokens}",
   "status.line.tts": "TTS replies: {tts}",
@@ -388,6 +389,8 @@ export const en = {
   "model.button.clear_filter": "✖️ Clear filter",
   "model.filter.no_match":
     "🔍 No models match \"{filter}\".\n\nProviders: {providers}\n\nUse /models without a filter to see everything.",
+  "model.no_session_callback": "Select or create a session first — the model belongs to the session.",
+  "model.unavailable_callback": "The backend rejected this model (not available for this project).",
   "model.page_empty_callback": "No models on this page",
   "model.page_load_error_callback": "Cannot load this page. Please try again.",
   "model.browse_error": "🔴 Failed to load models list",

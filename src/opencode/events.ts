@@ -169,6 +169,14 @@ export function translateV2Event(event: OpenCodeEvent): Event | Event[] | null {
       return { type: "session.updated", properties: { info } };
     }
 
+    case "session.model.selected": {
+      return { type: "session.model.selected", properties: { sessionID: event.data.sessionID } };
+    }
+
+    case "session.agent.selected": {
+      return { type: "session.agent.selected", properties: { sessionID: event.data.sessionID } };
+    }
+
     case "session.status": {
       const status = event.data.status as { type: string; [key: string]: unknown };
       return {

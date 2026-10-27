@@ -8,7 +8,7 @@ import { ingestSessionInfoForCache } from "../../session/cache-manager.js";
 import { getCurrentProject } from "../../settings/manager.js";
 import { isTtsEnabled } from "../../settings/manager.js";
 import { getStoredAgent, resolveProjectAgent } from "../../agent/manager.js";
-import { getStoredModel } from "../../model/manager.js";
+import { readSessionModel, readSessionAgent } from "../../model/session-state.js";
 import { formatVariantForButton } from "../../variant/manager.js";
 import { createMainKeyboard } from "../utils/keyboard.js";
 import { keyboardManager } from "../../keyboard/manager.js";
@@ -41,9 +41,6 @@ type PromptRequestOptions = {
   sessionID: string;
   directory: string;
   parts: Array<TextPartInput | FilePartInput>;
-  model?: { providerID: string; modelID: string };
-  agent?: string;
-  variant?: string;
 };
 
 export type PromptResponseMode = "text_only" | "text_and_tts";
@@ -75,8 +72,7 @@ export function getPromptChatId(): number | null {
 
 function buildPromptRequest(
   currentSession: { id: string; directory: string },
-  currentAgent: string | null,
-  storedModel: { providerID?: string | null; modelID?: string | null; variant?: string | null },
+  sessionState: { agent: string | null; model: { providerID: string; modelID: string; variant?: string } | null },
   text: string,
   fileParts: FilePartInput[],
 ): { promptOptions: PromptRequestOptions; promptErrorLogContext: PromptErrorLogContext } {
@@ -94,33 +90,24 @@ function buildPromptRequest(
     }
   }
 
+  // No model/agent here on purpose: the backend binds both to the session and
+  // the prompt payload does not carry them. Sending the bot's own values used
+  // to overwrite the session's selection on every message.
   const promptOptions: PromptRequestOptions = {
     sessionID: currentSession.id,
     directory: currentSession.directory,
     parts,
-    agent: currentAgent ?? undefined,
   };
-
-  if (storedModel.providerID && storedModel.modelID) {
-    promptOptions.model = {
-      providerID: storedModel.providerID,
-      modelID: storedModel.modelID,
-    };
-
-    if (storedModel.variant) {
-      promptOptions.variant = storedModel.variant;
-    }
-  }
 
   return {
     promptOptions,
     promptErrorLogContext: {
       sessionId: currentSession.id,
       directory: currentSession.directory,
-      agent: currentAgent || "default",
-      modelProvider: storedModel.providerID || "default",
-      modelId: storedModel.modelID || "default",
-      variant: storedModel.variant || "default",
+      agent: sessionState.agent || "default",
+      modelProvider: sessionState.model?.providerID || "default",
+      modelId: sessionState.model?.modelID || "default",
+      variant: sessionState.model?.variant || "default",
       promptLength: text.length,
       fileCount: fileParts.length,
     },
@@ -160,17 +147,19 @@ function submitPromptRequest(
   responseMode: PromptResponseMode,
   promptOptions: PromptRequestOptions,
   promptErrorLogContext: PromptErrorLogContext,
+  sessionState: { agent: string | null; model: { providerID: string; modelID: string } | null },
 ): void {
   setActivePromptResponseMode(sessionId, responseMode);
+  const runState = sessionState;
   assistantRunState.startRun(sessionId, {
     startedAt: Date.now(),
-    configuredAgent: promptOptions.agent,
-    configuredProviderID: promptOptions.model?.providerID,
-    configuredModelID: promptOptions.model?.modelID,
+    configuredAgent: runState.agent ?? undefined,
+    configuredProviderID: runState.model?.providerID,
+    configuredModelID: runState.model?.modelID,
   });
 
   logger.info(
-    `[Bot] Calling session.promptAsync (fire-and-forget) with agent=${promptOptions.agent}, fileCount=${promptErrorLogContext.fileCount}...`,
+    `[Bot] Calling session.promptAsync (fire-and-forget) with agent=${runState.agent ?? "session-default"}, fileCount=${promptErrorLogContext.fileCount}...`,
   );
 
   safeBackgroundTask({
@@ -362,7 +351,12 @@ export async function processUserPrompt(
     }
 
     const currentAgent = await resolveProjectAgent(getStoredAgent(scopeKey), scopeKey);
-    const currentModel = getStoredModel(scopeKey);
+    // A fresh session has no model yet: the project configuration decides.
+    const currentModel = {
+      providerID: "",
+      modelID: "",
+      variant: "default",
+    };
     const contextInfo =
       (usePinned ? pinnedMessageManager.getContextInfo(scopeKey) : null) ??
       keyboardManager.getContextInfo(scopeKey) ??
@@ -385,16 +379,28 @@ export async function processUserPrompt(
       `[Bot] Using existing session: id=${currentSession.id}, title="${currentSession.title}"`,
     );
 
-    // Ensure pinned message exists for existing session
-    if (usePinned && !pinnedMessageManager.getState(scopeKey).messageId) {
+    // Ensure the pinned message exists and reflects this session. Without this,
+    // a session restored from settings after a restart never gives the pinned
+    // manager its sessionId, so it cannot refresh the title and the pin keeps
+    // showing "new session".
+    if (usePinned) {
       try {
-        await pinnedMessageManager.onSessionChange(
-          currentSession.id,
-          currentSession.title,
-          scopeKey,
-        );
+        if (!pinnedMessageManager.getState(scopeKey).messageId) {
+          await pinnedMessageManager.onSessionChange(
+            currentSession.id,
+            currentSession.title,
+            scopeKey,
+          );
+        } else {
+          await pinnedMessageManager.onExistingSession(
+            currentSession.id,
+            currentSession.title,
+            currentSession.directory,
+            scopeKey,
+          );
+        }
       } catch (err) {
-        logger.error("[Bot] Error creating pinned message for existing session:", err);
+        logger.error("[Bot] Error syncing pinned message for existing session:", err);
       }
     }
   }
@@ -404,8 +410,8 @@ export async function processUserPrompt(
   summaryAggregator.setSession(currentSession.id);
 
   try {
-    const currentAgent = await resolveProjectAgent(getStoredAgent(scopeKey), scopeKey);
-    const storedModel = getStoredModel(scopeKey);
+    const sessionAgent = await readSessionAgent(currentSession.id, currentSession.directory);
+    const sessionModel = await readSessionModel(currentSession.id, currentSession.directory);
     if (prepareSessionForPrompt) {
       await prepareSessionForPrompt(currentSession.id);
     }
@@ -414,8 +420,7 @@ export async function processUserPrompt(
     const textWithOrigin = originHeader ? `${originHeader}\n\n${text}` : text;
     const request = buildPromptRequest(
       currentSession,
-      currentAgent,
-      storedModel,
+      { agent: sessionAgent, model: sessionModel },
       textWithOrigin,
       fileParts,
     );
@@ -427,6 +432,7 @@ export async function processUserPrompt(
       responseMode,
       request.promptOptions,
       request.promptErrorLogContext,
+      { agent: sessionAgent, model: sessionModel },
     );
 
     return true;

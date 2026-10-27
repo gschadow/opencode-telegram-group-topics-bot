@@ -12,6 +12,13 @@ vi.mock("../../../src/opencode/client.js", () => ({
     config: {
       providers: mocked.providersMock,
     },
+    // The bot reads the model from the session; with no session bound the
+    // catalog simply renders without a "current" marker.
+    session: {
+      get: async () => ({ data: undefined, error: new Error("no session") }),
+      messages: async () => ({ data: [], error: undefined }),
+      switchModel: async () => ({ data: undefined, error: undefined }),
+    },
   },
 }));
 
@@ -36,6 +43,7 @@ vi.mock("../../../src/i18n/index.js", () => ({
 }));
 
 vi.mock("../../../src/bot/scope.js", () => ({
+  GLOBAL_SCOPE_KEY: "global",
   SCOPE_CONTEXT: { GROUP_GENERAL: "group_general", DM: "dm", TOPIC: "topic" },
   getScopeFromContext: vi.fn(() => ({ key: "chat:1", threadId: null })),
   getScopeFromKey: vi.fn(() => null),

@@ -1,7 +1,11 @@
 import path from "node:path";
 import { config } from "../config.js";
 import { opencodeClient } from "../opencode/client.js";
-import { getCurrentModel, getScopedModels, setCurrentModel } from "../settings/manager.js";
+import {
+  clearCurrentModel,
+  getCurrentModel,
+  getScopedModels,
+} from "../settings/manager.js";
 import { logger } from "../utils/logger.js";
 import type { FavoriteModel, ModelInfo, ModelSelectionLists } from "./types.js";
 
@@ -243,6 +247,12 @@ export async function getModelSelectionLists(): Promise<ModelSelectionLists> {
   }
 }
 
+/**
+ * The backend binds the model to the session, so per-chat model selections in
+ * settings.json are dead state: drop them once (migration for installs that
+ * still carry them). Without this, a stale Telegram-side model could resurface
+ * in the few places that still fall back to `getStoredModel`.
+ */
 export async function reconcileStoredModelSelection(): Promise<void> {
   const scopedEntries = Object.entries(getScopedModels()).filter(([, model]) =>
     Boolean(model?.providerID && model.modelID),
@@ -252,39 +262,13 @@ export async function reconcileStoredModelSelection(): Promise<void> {
     return;
   }
 
-  const validModelKeys = await getValidModelKeys();
-
-  if (!validModelKeys) {
-    logger.warn("[ModelManager] Skipping stored model validation: model catalog unavailable");
-    return;
+  for (const [scopeKey] of scopedEntries) {
+    clearCurrentModel(scopeKey);
   }
 
-  const envDefaultModel = getEnvDefaultModel();
-  if (!envDefaultModel) {
-    logger.warn(
-      "[ModelManager] Cannot reconcile unavailable stored models: env default model is missing",
-    );
-    return;
-  }
-
-  const fallbackModel: ModelInfo = {
-    providerID: envDefaultModel.providerID,
-    modelID: envDefaultModel.modelID,
-    variant: "default",
-  };
-
-  for (const [scopeKey, model] of scopedEntries) {
-    const currentModelKey = getModelKey(model.providerID, model.modelID);
-
-    if (validModelKeys.has(currentModelKey)) {
-      continue;
-    }
-
-    logger.warn(
-      `[ModelManager] Stored model ${currentModelKey} is unavailable in scope ${scopeKey}, falling back to ${fallbackModel.providerID}/${fallbackModel.modelID}`,
-    );
-    setCurrentModel({ ...fallbackModel }, scopeKey);
-  }
+  logger.info(
+    `[ModelManager] Cleared ${scopedEntries.length} stored per-chat model selection(s): the model belongs to the session`,
+  );
 }
 
 export function __resetModelCatalogCacheForTests(): void {
@@ -302,22 +286,6 @@ export async function getFavoriteModels(): Promise<FavoriteModel[]> {
   return favorites;
 }
 
-/**
- * Get current model from settings or fallback to config
- * @returns Current model info
- */
-export function fetchCurrentModel(scopeKey: string = "global"): ModelInfo {
-  return getStoredModel(scopeKey);
-}
-
-/**
- * Select model and persist to settings
- * @param modelInfo Model to select
- */
-export function selectModel(modelInfo: ModelInfo, scopeKey: string = "global"): void {
-  logger.info(`[ModelManager] Selected model: ${modelInfo.providerID}/${modelInfo.modelID}`);
-  setCurrentModel(modelInfo, scopeKey);
-}
 
 /**
  * Get stored model from settings (synchronous)

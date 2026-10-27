@@ -7,6 +7,8 @@ const mocked = vi.hoisted(() => ({
   messagesMock: vi.fn(),
   statusMock: vi.fn(),
   deleteMock: vi.fn(),
+  switchAgentMock: vi.fn(),
+  switchModelMock: vi.fn(),
   loggerWarnMock: vi.fn(),
 }));
 
@@ -18,8 +20,12 @@ vi.mock("../../src/opencode/client.js", () => ({
       messages: mocked.messagesMock,
       status: mocked.statusMock,
       delete: mocked.deleteMock,
+      switchAgent: mocked.switchAgentMock,
+      switchModel: mocked.switchModelMock,
     },
   },
+  sessionCreateInDirectory: (directory: string, extra?: Record<string, unknown>) =>
+    mocked.createMock({ ...(extra ?? {}), directory }),
 }));
 
 vi.mock("../../src/config.js", () => ({
@@ -91,6 +97,8 @@ describe("scheduled-task/executor", () => {
     mocked.deleteMock.mockReset();
     mocked.loggerWarnMock.mockReset();
     mocked.deleteMock.mockResolvedValue(undefined);
+    mocked.switchAgentMock.mockResolvedValue({ data: undefined, error: null });
+    mocked.switchModelMock.mockResolvedValue({ data: undefined, error: null });
   });
 
   afterEach(() => {
@@ -125,14 +133,23 @@ describe("scheduled-task/executor", () => {
       resultText: "Finished successfully",
       errorMessage: null,
     });
-    expect(mocked.promptAsyncMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sessionID: "session-1",
-        directory: "/repo/app",
-        agent: "build",
-        variant: "default",
-      }),
-    );
+    // The task owns its temporary session, so it sets model/agent explicitly
+    // and the prompt itself carries neither.
+    expect(mocked.switchAgentMock).toHaveBeenCalledWith({
+      sessionID: "session-1",
+      agent: "build",
+    });
+    expect(mocked.switchModelMock).toHaveBeenCalledWith({
+      sessionID: "session-1",
+      providerID: "openai",
+      modelID: "gpt-5",
+      variant: "default",
+    });
+    expect(mocked.promptAsyncMock).toHaveBeenCalledWith({
+      sessionID: "session-1",
+      directory: "/repo/app",
+      parts: [{ type: "text", text: "Send report" }],
+    });
     expect(mocked.statusMock).toHaveBeenCalledTimes(1);
     expect(mocked.messagesMock).toHaveBeenCalledTimes(2);
   });
@@ -165,6 +182,35 @@ describe("scheduled-task/executor", () => {
       errorMessage: null,
     });
     expect(mocked.messagesMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores newer tool-only assistant steps when reading the final answer", async () => {
+    const { executeScheduledTask } = await import("../../src/scheduled-task/executor.js");
+
+    mocked.createMock.mockResolvedValueOnce({
+      data: { id: "session-1", directory: "/repo/app", title: "Scheduled task run" },
+      error: null,
+    });
+    mocked.promptAsyncMock.mockResolvedValueOnce({ data: undefined, error: null });
+    mocked.messagesMock.mockResolvedValueOnce({
+      data: [
+        {
+          info: { role: "assistant" as const, time: { completed: Date.now() } },
+          parts: [{ type: "tool" }],
+        },
+        createAssistantMessage("Final answer after tools", { completed: true }),
+      ],
+      error: null,
+    });
+
+    await expect(executeScheduledTask(createTask())).resolves.toMatchObject({
+      status: "success",
+      resultText: "Final answer after tools",
+      errorMessage: null,
+    });
+    expect(mocked.messagesMock).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionID: "session-1", order: "desc" }),
+    );
   });
 
   it("returns a helpful timeout message when promptAsync fails with timeout", async () => {

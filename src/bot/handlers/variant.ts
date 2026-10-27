@@ -1,12 +1,11 @@
 import { Context, InlineKeyboard } from "grammy";
 import {
   getAvailableVariants,
-  getCurrentVariant,
-  setCurrentVariant,
   formatVariantForDisplay,
   formatVariantForButton,
 } from "../../variant/manager.js";
-import { getStoredModel } from "../../model/manager.js";
+import { readSessionModel, writeSessionModel } from "../../model/session-state.js";
+import { getCurrentSession } from "../../session/manager.js";
 import { getStoredAgent, resolveProjectAgent } from "../../agent/manager.js";
 import { logger } from "../../utils/logger.js";
 import { keyboardManager } from "../../keyboard/manager.js";
@@ -58,20 +57,26 @@ export async function handleVariantSelect(ctx: Context): Promise<boolean> {
     // Parse callback data: "variant:variantId"
     const variantId = callbackQuery.data.replace("variant:", "");
 
-    // Get current model
-    const currentModel = getStoredModel(scopeKey);
+    // A variant is part of the session's model reference; the session owns it.
+    const session = getCurrentSession(scopeKey);
+    const currentModel = session
+      ? await readSessionModel(session.id, session.directory)
+      : null;
 
-    if (!currentModel.providerID || !currentModel.modelID) {
-      logger.error("[VariantHandler] No model selected");
+    if (!session || !currentModel?.providerID || !currentModel.modelID) {
+      logger.error("[VariantHandler] No session model to apply the variant to");
       await ctx.answerCallbackQuery({ text: t("variant.model_not_selected_callback") });
       return false;
     }
 
-    // Set variant
-    setCurrentVariant(variantId, scopeKey);
+    const updatedModel = { ...currentModel, variant: variantId };
 
-    // Re-read model after variant update
-    const updatedModel = getStoredModel(scopeKey);
+    const applied = await writeSessionModel(session.id, updatedModel);
+
+    if (!applied) {
+      await ctx.answerCallbackQuery({ text: t("variant.change_error_callback") });
+      return false;
+    }
 
     // Update keyboard manager state
     keyboardManager.updateModel(updatedModel, scopeKey);
@@ -179,14 +184,17 @@ export async function showVariantSelectionMenu(ctx: Context): Promise<void> {
   try {
     const threadId = getScopeFromContext(ctx)?.threadId ?? null;
     const scopeKey = getScopeKeyFromContext(ctx);
-    const currentModel = getStoredModel(scopeKey);
+    const session = getCurrentSession(scopeKey);
+    const currentModel = session
+      ? await readSessionModel(session.id, session.directory)
+      : null;
 
-    if (!currentModel.providerID || !currentModel.modelID) {
+    if (!currentModel?.providerID || !currentModel.modelID) {
       await ctx.reply(t("variant.select_model_first"), getThreadSendOptions(threadId));
       return;
     }
 
-    const currentVariant = getCurrentVariant(scopeKey);
+    const currentVariant = currentModel.variant || "default";
     const keyboard = await buildVariantSelectionMenu(
       currentVariant,
       currentModel.providerID,

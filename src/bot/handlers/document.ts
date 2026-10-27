@@ -11,7 +11,8 @@ import {
   type DownloadedFile,
 } from "../utils/file-download.js";
 import { getModelCapabilities, supportsInput } from "../../model/capabilities.js";
-import { getStoredModel } from "../../model/manager.js";
+import { readScopeSessionModel } from "../../model/session-state.js";
+import { getScopeKeyFromContext } from "../scope.js";
 import { logger } from "../../utils/logger.js";
 import { t } from "../../i18n/index.js";
 import type { FilePartInput, Model } from "../../opencode/v1-types.js";
@@ -25,7 +26,7 @@ export interface DocumentHandlerDeps extends ProcessPromptDeps {
     providerId: string,
     modelId: string,
   ) => Promise<Model["capabilities"] | null>;
-  getStoredModel?: () => { providerID: string; modelID: string };
+  getStoredModel?: () => { providerID: string; modelID: string } | Promise<{ providerID: string; modelID: string } | null>;
   processPrompt?: (
     ctx: Context,
     text: string,
@@ -40,7 +41,7 @@ export async function handleDocumentMessage(
 ): Promise<void> {
   const downloadFile = deps.downloadFile ?? downloadTelegramFile;
   const getCapabilities = deps.getModelCapabilities ?? getModelCapabilities;
-  const getStored = deps.getStoredModel ?? getStoredModel;
+  const getStored = deps.getStoredModel ?? (() => readScopeSessionModel(getScopeKeyFromContext(ctx)));
   const processPrompt = deps.processPrompt ?? processUserPrompt;
 
   const doc = ctx.message?.document;
@@ -84,12 +85,16 @@ export async function handleDocumentMessage(
     }
 
     if (mimeType === "application/pdf") {
-      const storedModel = getStored();
-      const capabilities = await getCapabilities(storedModel.providerID, storedModel.modelID);
+      // The model belongs to the session; when it has none yet the backend
+      // decides, so do not block the upload on a guess.
+      const sessionModel = await getStored();
+      const capabilities = sessionModel?.providerID
+        ? await getCapabilities(sessionModel.providerID, sessionModel.modelID)
+        : null;
 
-      if (!supportsInput(capabilities, "pdf")) {
+      if (capabilities && !supportsInput(capabilities, "pdf")) {
         logger.warn(
-          `[Document] Model ${storedModel.providerID}/${storedModel.modelID} doesn't support PDF input`,
+          `[Document] Model ${sessionModel?.providerID}/${sessionModel?.modelID} doesn't support PDF input`,
         );
         await ctx.reply(t("bot.model_no_pdf"));
 

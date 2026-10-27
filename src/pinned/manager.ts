@@ -9,7 +9,8 @@ import {
   clearScopedPinnedMessageId,
   getCurrentProject,
 } from "../settings/manager.js";
-import { getStoredModel } from "../model/manager.js";
+import { readSessionModel } from "../model/session-state.js";
+import { getCurrentSession, setCurrentSession } from "../session/manager.js";
 import type { FileChange, PinnedMessageState, TokensInfo } from "./types.js";
 import { t } from "../i18n/index.js";
 import { getThreadIdFromScopeKey, getThreadSendOptions } from "../bot/scope.js";
@@ -21,6 +22,8 @@ interface ScopeContext {
   chatId: number | null;
   state: PinnedMessageState;
   contextLimit: number | null;
+  /** Model bound to the session, as reported by the backend (never bot state). */
+  sessionModelLabel: string | null;
   debounceTimer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -75,6 +78,7 @@ class PinnedMessageManager {
         messageId: savedId ?? null,
       },
       contextLimit: null,
+      sessionModelLabel: null,
       debounceTimer: null,
     };
     this.contexts.set(scopeKey, context);
@@ -131,6 +135,46 @@ class PinnedMessageManager {
     await this.loadDiffsFromApi(sessionId, scopeKey);
   }
 
+  /**
+   * Re-attach an already-bound session to the pinned state without recreating
+   * the pin. The bot only learns a session's identity via `onSessionChange`
+   * (new sessions) or title events, so after a restart an existing binding left
+   * `sessionId` unset and `sessionTitle` at the default; `refreshSessionTitle`
+   * then could not run and the pin stayed "new session" forever. The stored
+   * title may also be stale (opencode V2 starts sessions with an empty title,
+   * and rename events missed while the bot was down are not replayed), so it is
+   * re-read and persisted when it changed.
+   */
+  async onExistingSession(
+    sessionId: string,
+    sessionTitle: string,
+    directory: string,
+    scopeKey: string = "global",
+  ): Promise<void> {
+    const context = this.getContext(scopeKey);
+    context.state.sessionId = sessionId;
+
+    let title = sessionTitle;
+    try {
+      const { data } = await opencodeClient.session.get({ sessionID: sessionId, directory });
+      if (data?.title) {
+        title = data.title;
+      }
+    } catch {
+      // Keep the stored title when the lookup fails.
+    }
+
+    if (title && title !== sessionTitle) {
+      setCurrentSession({ id: sessionId, title, directory }, scopeKey);
+    }
+
+    const nextTitle = title || t("pinned.default_session_title");
+    if (context.state.sessionTitle !== nextTitle) {
+      context.state.sessionTitle = nextTitle;
+      await this.updatePinnedMessage(scopeKey);
+    }
+  }
+
   async onSessionTitleUpdate(newTitle: string, scopeKey: string = "global"): Promise<void> {
     const state = this.getContext(scopeKey).state;
     if (state.sessionTitle !== newTitle && newTitle) {
@@ -150,6 +194,9 @@ class PinnedMessageManager {
       const { data: messagesData, error } = await opencodeClient.session.messages({
         sessionID: sessionId,
         directory,
+        // Oldest-first: the summary-detection below walks forward and keeps the
+        // state of the LAST message in the list.
+        order: "asc",
       });
       if (error || !Array.isArray(messagesData)) {
         return;
@@ -327,21 +374,32 @@ class PinnedMessageManager {
 
   private async refreshSessionTitle(scopeKey: string): Promise<void> {
     const context = this.getContext(scopeKey);
-    const sessionId = context.state.sessionId;
+    const bound = context.state.sessionId ? { id: context.state.sessionId } : getCurrentSession(scopeKey);
     const project = getCurrentProject(scopeKey);
-    if (!sessionId || !project) {
+    if (!bound || !project) {
       return;
     }
 
     try {
       const { data: sessionData } = await opencodeClient.session.get({
-        sessionID: sessionId,
+        sessionID: bound.id,
         directory: project.worktree,
       });
-
-      if (sessionData && sessionData.title !== context.state.sessionTitle) {
-        context.state.sessionTitle = sessionData.title;
+      if (!sessionData) {
+        return;
       }
+
+      context.state.sessionId = bound.id;
+      if (!sessionData.title || sessionData.title === context.state.sessionTitle) {
+        return;
+      }
+
+      context.state.sessionTitle = sessionData.title;
+      const stored = getCurrentSession(scopeKey);
+      if (stored && stored.id === bound.id && stored.title !== sessionData.title) {
+        setCurrentSession({ ...stored, title: sessionData.title }, scopeKey);
+      }
+      await this.updatePinnedMessage(scopeKey);
     } catch {
       // Ignore refresh failures.
     }
@@ -440,10 +498,15 @@ class PinnedMessageManager {
   private async fetchContextLimit(scopeKey: string): Promise<void> {
     const context = this.getContext(scopeKey);
     try {
-      const model = getStoredModel(scopeKey);
-      if (!model.providerID || !model.modelID) {
-        context.contextLimit = 200000;
-        context.state.tokensLimit = context.contextLimit;
+      const session = getCurrentSession(scopeKey);
+      const model = session ? await readSessionModel(session.id, session.directory) : null;
+
+      context.sessionModelLabel =
+        model?.providerID && model.modelID ? `${model.providerID}/${model.modelID}` : null;
+
+      if (!model?.providerID || !model.modelID) {
+        context.contextLimit = null;
+        context.state.tokensLimit = 0;
         this.syncSharedContext(scopeKey);
         return;
       }
@@ -508,11 +571,7 @@ class PinnedMessageManager {
     const state = context.state;
     const percentage =
       state.tokensLimit > 0 ? Math.round((state.tokensUsed / state.tokensLimit) * 100) : 0;
-    const currentModel = getStoredModel(scopeKey);
-    const modelName =
-      currentModel.providerID && currentModel.modelID
-        ? `${currentModel.providerID}/${currentModel.modelID}`
-        : t("pinned.unknown");
+    const modelName = context.sessionModelLabel ?? t("pinned.unknown");
     const projectDisplayName = state.projectBranch
       ? `${state.projectName}: ${state.projectBranch}`
       : state.projectName;

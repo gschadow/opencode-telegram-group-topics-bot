@@ -1,6 +1,7 @@
 import { opencodeClient } from "../opencode/client.js";
 import { getCurrentProject, getCurrentAgent, setCurrentAgent } from "../settings/manager.js";
 import { getCurrentSession } from "../session/manager.js";
+import { readSessionAgent } from "../model/session-state.js";
 import { logger } from "../utils/logger.js";
 import type { AgentInfo } from "./types.js";
 
@@ -53,11 +54,22 @@ export async function fetchCurrentAgent(scopeKey: string = "global"): Promise<st
     return resolveProjectAgent(storedAgent ?? DEFAULT_AGENT, scopeKey);
   }
 
+  // The session owns its agent (the backend persists session_v2.agent), so the
+  // session value wins over anything stored per chat.
+  const sessionAgent = await readSessionAgent(session.id, session.directory);
+
+  if (sessionAgent) {
+    return resolveProjectAgent(sessionAgent, scopeKey);
+  }
+
   try {
     const { data: messages, error } = await opencodeClient.session.messages({
       sessionID: session.id,
       directory: project.worktree,
       limit: 1,
+      // Newest assistant message, not the session's first one.
+      order: "desc",
+      type: "assistant",
     });
 
     if (error || !Array.isArray(messages) || messages.length === 0) {
@@ -65,13 +77,6 @@ export async function fetchCurrentAgent(scopeKey: string = "global"): Promise<st
     }
 
     const lastAgent = messages[0]?.info?.agent;
-    if (storedAgent && lastAgent !== storedAgent) {
-      return resolveProjectAgent(storedAgent, scopeKey);
-    }
-
-    if (lastAgent && lastAgent !== storedAgent) {
-      setCurrentAgent(lastAgent, scopeKey);
-    }
 
     return resolveProjectAgent(lastAgent || storedAgent || DEFAULT_AGENT, scopeKey);
   } catch (err) {

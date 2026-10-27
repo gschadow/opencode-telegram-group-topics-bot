@@ -244,6 +244,13 @@ export type Session = {
   directory: string;
   title: string;
   parentID?: string;
+  /**
+   * The model bound to this session in the OpenCode backend. It is the single
+   * source of truth for the Telegram bot (which keeps no model of its own).
+   */
+  model?: { id: string; providerID: string; variant?: string };
+  /** The agent bound to this session in the OpenCode backend. */
+  agent?: string;
   time: { created: number; updated: number; [key: string]: unknown };
   metadata?: Record<string, unknown>;
   cost?: number;
@@ -490,6 +497,20 @@ export type EventSessionDeleted = {
   properties: { info: Session };
 };
 
+/**
+ * The backend persists the model/agent on the session when any client switches
+ * it (TUI, web, Telegram). These events let the bot refresh what it reports.
+ */
+export type EventSessionModelSelected = {
+  type: "session.model.selected";
+  properties: { sessionID: string };
+};
+
+export type EventSessionAgentSelected = {
+  type: "session.agent.selected";
+  properties: { sessionID: string };
+};
+
 export type EventQuestionAsked = {
   type: "question.asked";
   properties: QuestionRequest;
@@ -536,6 +557,8 @@ export type Event =
   | EventSessionCreated
   | EventSessionUpdated
   | EventSessionDeleted
+  | EventSessionModelSelected
+  | EventSessionAgentSelected
   | EventQuestionAsked
   | EventQuestionReplied
   | EventQuestionRejected

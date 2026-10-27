@@ -108,12 +108,34 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function isFinalAssistantMessage(
+  message: { info: { role: string; error?: unknown }; parts: TextLikePart[] },
+): boolean {
+  if (message.info.error) {
+    return true;
+  }
+
+  if (collectResponseText(message.parts)) {
+    return true;
+  }
+
+  // A tool/reasoning-only step message is the middle of a turn, not its
+  // answer. Keep polling until the reply that follows the tools lands.
+  return !message.parts.some((part) => part.type === "tool" || part.type === "reasoning");
+}
+
 function findLatestAssistantMessage(
-  messages: Array<{ info: { role: string }; parts: TextLikePart[] }>,
+  messages: Array<{ info: { role: string; error?: unknown }; parts: TextLikePart[] }>,
 ): AssistantMessageSnapshot | null {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
+  // Messages arrive newest-first (`order: "desc"`). Skip mid-turn assistant
+  // step messages and pick the newest final answer.
+  for (let index = 0; index < messages.length; index += 1) {
     const message = messages[index];
-    if (message?.info.role === "assistant") {
+    if (message?.info.role !== "assistant") {
+      continue;
+    }
+
+    if (isFinalAssistantMessage(message)) {
       return message;
     }
   }
@@ -154,6 +176,10 @@ async function loadAssistantResult(
   const { data: messages, error: messagesError } = await opencodeClient.session.messages({
     sessionID: sessionId,
     directory,
+    // The scheduled task runs in a fresh session; the newest messages hold its
+    // final answer. Reading the oldest page instead returned stale turns once a
+    // session grew past one page of history.
+    order: "desc",
   });
 
   if (messagesError || !messages) {
@@ -266,31 +292,29 @@ export async function executeScheduledTask(
       `[ScheduledTaskExecutor] Created temporary session: taskId=${task.id}, sessionId=${sessionId}`,
     );
 
+    // The task owns this temporary session, so it may set its model/agent
+    // explicitly — that is the only way any client changes a session's model.
+    const taskAgent = task.agent || SCHEDULED_TASK_AGENT;
+    await opencodeClient.session.switchAgent({ sessionID: session.id, agent: taskAgent });
+
+    if (task.model.providerID && task.model.modelID) {
+      await opencodeClient.session.switchModel({
+        sessionID: session.id,
+        providerID: task.model.providerID,
+        modelID: task.model.modelID,
+        variant: task.model.variant ?? undefined,
+      });
+    }
+
     const promptOptions: {
       sessionID: string;
       directory: string;
       parts: Array<{ type: "text"; text: string }>;
-      agent: string;
-      model?: { providerID: string; modelID: string; options?: { timeout: false } };
-      variant?: string;
     } = {
       sessionID: session.id,
       directory: session.directory,
       parts: [{ type: "text", text: task.prompt }],
-      agent: task.agent ?? SCHEDULED_TASK_AGENT,
     };
-
-    if (task.model.providerID && task.model.modelID) {
-      promptOptions.model = {
-        providerID: task.model.providerID,
-        modelID: task.model.modelID,
-        options: { timeout: false },
-      };
-    }
-
-    if (task.model.variant) {
-      promptOptions.variant = task.model.variant;
-    }
 
     logger.info(
       `[ScheduledTaskExecutor] Starting prompt execution: taskId=${task.id}, sessionId=${sessionId}`,

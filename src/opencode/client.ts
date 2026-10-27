@@ -5,6 +5,7 @@ import type {
   AgentInfo as V2AgentInfo,
   FileDiffInfo,
   McpListOutput,
+  MessageListInput,
   ModelInfo as V2ModelInfo,
   ProviderInfo as V2ProviderInfo,
   SessionInfo as V2SessionInfo,
@@ -38,12 +39,35 @@ const getAuth = () => {
 };
 
 /**
+ * Hard per-request timeout for the OpenCode API.
+ *
+ * Node's fetch has no default timeout: a request whose connection is
+ * blackholed (server wedged, socket half-open after a network blip) never
+ * resolves and never rejects. That is how the bot previously "went quiet"
+ * while staying alive: prompt submission awaited such a request forever and
+ * the reply was never sent, with no error anywhere.
+ *
+ * Callers that need their own cancellation (the SSE event stream) pass a
+ * signal, which is left untouched. Everything else gets a timeout so a dead
+ * connection becomes an error we can log and report instead of a silent hang.
+ */
+const REQUEST_TIMEOUT_MS = Number(
+  process.env.OPENCODE_TELEGRAM_REQUEST_TIMEOUT_MS ?? 60_000,
+);
+
+const fetchWithTimeout: typeof globalThis.fetch = (input, init) => {
+  const signal = init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  return globalThis.fetch(input, { ...init, signal });
+};
+
+/**
  * The raw v2 client. Its methods return data directly (not `{data, error}`)
  * and speak the `/api/*` surface served by the v2 server.
  */
 export const v2Client = OpenCode.make({
   baseUrl: config.opencode.apiUrl,
   headers: config.opencode.password ? { Authorization: getAuth() } : undefined,
+  fetch: fetchWithTimeout,
 });
 
 /**
@@ -370,21 +394,6 @@ function adaptAgent(agent: V2AgentInfo): Agent {
   };
 }
 
-function parseModelString(
-  value: string | undefined,
-): { providerID: string; modelID: string } | undefined {
-  if (!value) {
-    return undefined;
-  }
-  const slashIndex = value.indexOf("/");
-  if (slashIndex <= 0 || slashIndex === value.length - 1) {
-    return undefined;
-  }
-  return {
-    providerID: value.slice(0, slashIndex),
-    modelID: value.slice(slashIndex + 1),
-  };
-}
 
 function permissionRulesToV2(  rules: Array<{ permission: string; pattern: string; action: "allow" | "deny" | "ask" }> | undefined,
 ): Array<{ action: string; resource: string; effect: "allow" | "deny" | "ask" }> | undefined {
@@ -406,9 +415,9 @@ export type PromptRequest = {
   sessionID: string;
   directory?: string;
   parts?: Array<TextPartInput | FilePartInput | { type: string; [key: string]: unknown }>;
-  model?: { providerID: string; modelID: string; options?: unknown };
-  agent?: string;
-  variant?: string;
+  // NOTE: no model/agent/variant. The backend binds both to the session, and a
+  // prompt carrying them used to overwrite the session's selection on every
+  // message. Use `session.switchModel` / `session.switchAgent` explicitly.
   system?: string;
   messageID?: string;
 };
@@ -474,29 +483,6 @@ async function listCommands(directory?: string): Promise<Command[]> {
   return [...mappedCommands, ...mappedSkills];
 }
 
-function switchAgentAndModel(input: PromptRequest): Promise<void> {
-  const steps: Promise<void>[] = [];
-
-  if (input.agent) {
-    steps.push(v2Client.session.switchAgent({ sessionID: input.sessionID, agent: input.agent }));
-  }
-
-  if (input.model?.providerID && input.model?.modelID) {
-    steps.push(
-      v2Client.session.switchModel({
-        sessionID: input.sessionID,
-        model: {
-          id: input.model.modelID,
-          providerID: input.model.providerID,
-          variant: input.variant,
-        },
-      }),
-    );
-  }
-
-  return Promise.all(steps).then(() => undefined);
-}
-
 function buildPromptText(input: PromptRequest): string {
   const parts = input.parts ?? [];
   const texts = parts
@@ -525,7 +511,12 @@ function buildPromptFiles(
 }
 
 async function enqueuePrompt(input: PromptRequest): Promise<void> {
-  await switchAgentAndModel(input);
+  // The session owns its model and agent (V2 persists both on session_v2 and
+  // the prompt payload has no model field at all). Pushing the bot's per-chat
+  // values here used to overwrite whatever the session had, so a single
+  // Telegram message could silently flip a session that the TUI had set to a
+  // local model back to the bot default. Model/agent changes are explicit:
+  // see `session.switchModel` / `session.switchAgent`.
   const files = buildPromptFiles(input);
   await v2Client.session.prompt({
     sessionID: input.sessionID,
@@ -619,12 +610,23 @@ export const opencodeClient = {
       sessionID: string;
       directory?: string;
       limit?: number;
+      /**
+       * Required on purpose. The v2 endpoint pages through history (50
+       * messages per page, at most 200) starting from the end selected here.
+       * Omitting it silently returned the OLDEST page, which is the wrong end
+       * for every caller that wants the latest turn. State the intent
+       * explicitly.
+       */
+      order: "asc" | "desc";
+      /** Filter by message type (e.g. `assistant`) before the page is cut. */
+      type?: MessageListInput["type"];
     }): Promise<V1Result<Array<{ info: Message; parts: Part[] }>>> {
       return wrap(async () => {
         const response = await v2Client.message.list({
           sessionID: input.sessionID,
           limit: input.limit,
-          order: "asc",
+          order: input.order,
+          type: input.type,
         });
         return response.data
           .map((message) => adaptMessage(message, input.sessionID))
@@ -731,24 +733,44 @@ export const opencodeClient = {
       directory?: string;
       command: string;
       arguments?: string;
-      agent?: string;
-      model?: string;
-      variant?: string;
     }): Promise<V1Result<unknown>> {
       return wrap(async () => {
-        const model = parseModelString(input.model);
-        await switchAgentAndModel({
-          sessionID: input.sessionID,
-          agent: input.agent,
-          model,
-          variant: input.variant,
-        });
         await v2Client.session.command({
           sessionID: input.sessionID,
           name: input.command,
           text: input.arguments ?? "",
         });
         return {};
+      });
+    },
+
+    /**
+     * Explicitly switch the session's model. This is the ONLY way the bot
+     * changes a model: the session stores it (session_v2.model), so other
+     * clients (TUI, web) see the same selection.
+     */
+    async switchModel(input: {
+      sessionID: string;
+      providerID: string;
+      modelID: string;
+      variant?: string;
+    }): Promise<V1Result<void>> {
+      return wrap(async () => {
+        await v2Client.session.switchModel({
+          sessionID: input.sessionID,
+          model: {
+            id: input.modelID,
+            providerID: input.providerID,
+            variant: input.variant,
+          },
+        });
+      });
+    },
+
+    /** Explicitly switch the session's agent (persisted on the session). */
+    async switchAgent(input: { sessionID: string; agent: string }): Promise<V1Result<void>> {
+      return wrap(async () => {
+        await v2Client.session.switchAgent({ sessionID: input.sessionID, agent: input.agent });
       });
     },
   },

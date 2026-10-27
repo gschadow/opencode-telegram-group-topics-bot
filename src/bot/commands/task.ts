@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { CommandContext, Context } from "grammy";
 import { getStoredAgent, resolveProjectAgent } from "../../agent/manager.js";
 import { getStoredModel } from "../../model/manager.js";
+import { readScopeSessionModel } from "../../model/session-state.js";
 import { getScopeFromContext, getScopeKeyFromContext } from "../scope.js";
 import { CHAT_TYPE, TELEGRAM_CHAT_FIELD } from "../constants.js";
 import { buildTopicThreadLink } from "../utils/topic-link.js";
@@ -125,7 +126,8 @@ export async function taskCommand(ctx: CommandContext<Context>): Promise<void> {
     return;
   }
 
-  const storedModel = getStoredModel(scopeKey);
+  // Default to the model the session actually runs on (config default if none yet).
+  const storedModel = (await readScopeSessionModel(scopeKey)) ?? getStoredModel(scopeKey);
   const storedAgent = await resolveProjectAgent(getStoredAgent(scopeKey), scopeKey);
 
   taskCreationManager.start(
@@ -236,7 +238,9 @@ export async function handleTaskTextAnswer(ctx: Context): Promise<boolean> {
     }
 
     const currentAgent = await resolveProjectAgent(getStoredAgent(scopeKey), scopeKey);
-    const currentModel = createScheduledTaskModel(getStoredModel(scopeKey));
+    const currentModel = createScheduledTaskModel(
+      (await readScopeSessionModel(scopeKey)) ?? getStoredModel(scopeKey),
+    );
 
     const { delivery, createdTopicLink } = await resolveScheduledTaskDeliveryTarget(
       ctx,

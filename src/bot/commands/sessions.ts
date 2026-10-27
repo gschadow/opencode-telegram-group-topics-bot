@@ -7,7 +7,6 @@ import {
   TOPIC_SESSION_STATUS,
   getCurrentProject,
   setCurrentAgent,
-  setCurrentModel,
   setCurrentProject,
 } from "../../settings/manager.js";
 import { clearAllInteractionState } from "../../interaction/cleanup.js";
@@ -367,7 +366,6 @@ export async function handleSessionSelect(ctx: Context): Promise<boolean> {
       setCurrentProject(currentProject, topicScopeKey);
       setCurrentSession(sessionInfo, topicScopeKey);
       setCurrentAgent(await resolveProjectAgent(getStoredAgent(scopeKey), scopeKey), topicScopeKey);
-      setCurrentModel(getStoredModel(scopeKey), topicScopeKey);
 
       registerTopicSessionBinding({
         scopeKey: topicScopeKey,

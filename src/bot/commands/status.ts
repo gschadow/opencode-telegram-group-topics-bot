@@ -4,7 +4,7 @@ import { getCurrentSession } from "../../session/manager.js";
 import { getCurrentProject, isTtsEnabled } from "../../settings/manager.js";
 import { fetchCurrentAgent } from "../../agent/manager.js";
 import { getAgentDisplayName } from "../../agent/types.js";
-import { fetchCurrentModel } from "../../model/manager.js";
+import { readSessionModel } from "../../model/session-state.js";
 import { formatModelForDisplay } from "../../model/types.js";
 import { processManager } from "../../process/manager.js";
 import { keyboardManager } from "../../keyboard/manager.js";
@@ -87,11 +87,6 @@ export async function statusCommand(ctx: CommandContext<Context>) {
       : t("status.agent_not_set");
     message += `${t("status.line.mode", { mode: agentDisplay })}\n`;
 
-    // Add model information
-    const currentModel = fetchCurrentModel(scopeKey);
-    const modelDisplay = formatModelForDisplay(currentModel.providerID, currentModel.modelID);
-    message += `${t("status.line.model", { model: modelDisplay })}\n`;
-
     const currentProject = getCurrentProject(scopeKey);
     if (currentProject) {
       const projectName = currentProject.name || currentProject.worktree;
@@ -105,6 +100,18 @@ export async function statusCommand(ctx: CommandContext<Context>) {
     if (currentSession) {
       message += `\n${t("status.session_selected", { title: currentSession.title })}\n`;
       message += `${t("status.line.session_id", { id: currentSession.id })}\n`;
+
+      // The model is reported from the session, never from bot-side state.
+      const sessionModel = await readSessionModel(currentSession.id, currentSession.directory);
+      const modelDisplay = sessionModel
+        ? `${formatModelForDisplay(sessionModel.providerID, sessionModel.modelID)}${
+            sessionModel.variant && sessionModel.variant !== "default"
+              ? ` (${sessionModel.variant})`
+              : ""
+          }`
+        : t("status.model_not_set");
+      message += `${t("status.line.model", { model: modelDisplay })}\n`;
+
       try {
         const { data: sessionInfo } = await opencodeClient.session.get({
           sessionID: currentSession.id,

@@ -88,7 +88,7 @@ import {
   SessionErrorThrottle,
 } from "./utils/session-error-filter.js";
 import { getModelCapabilities, supportsInput } from "../model/capabilities.js";
-import { getStoredModel } from "../model/manager.js";
+import { invalidateSessionModel, readScopeSessionModel } from "../model/session-state.js";
 import { getCurrentProject, getScopedSessions } from "../settings/manager.js";
 import {
   GLOBAL_SCOPE_KEY,
@@ -98,6 +98,28 @@ import {
   getThreadSendOptions,
 } from "./scope.js";
 import { TelegramRateLimiter } from "./telegram-rate-limiter.js";
+import { heartbeatPollSucceeded, heartbeatStarted } from "../runtime/heartbeat.js";
+
+// Telegram Bot API calls (sendMessage, editMessageText, ...) must not be able
+// to block forever. grammY's polling loop awaits update handlers, so one hung
+// fetch inside a handler stops all `getUpdates` calls: the bot stays "active"
+// and keeps logging its event-loop heartbeat, but is deaf. With a timeout the
+// handler fails fast (and is reported); without one only a restart recovers.
+const TELEGRAM_API_TIMEOUT_MS = 30_000;
+// Uploads legitimately take longer than a JSON call.
+const TELEGRAM_UPLOAD_TIMEOUT_MS = 300_000;
+const TELEGRAM_UPLOAD_METHODS = new Set([
+  "sendDocument",
+  "sendPhoto",
+  "sendVideo",
+  "sendAudio",
+  "sendAnimation",
+  "sendVoice",
+  "sendVideoNote",
+  "sendSticker",
+  "setChatPhoto",
+  "uploadStickerFile",
+]);
 import type { Event as OpenCodeEvent, FilePartInput } from "../opencode/v1-types.js";
 import { getSessionRouteTarget, listAllTopicBindings } from "../topic/manager.js";
 import { BOT_COMMAND, DM_ALLOWED_COMMANDS } from "./commands/constants.js";
@@ -206,12 +228,21 @@ function extractSessionTitleUpdate(
     directory?: unknown;
   };
 
-  const infoDirectory =
-    typeof eventProperties.info?.directory === "string"
-      ? eventProperties.info.directory
-      : typeof eventProperties.directory === "string"
-        ? eventProperties.directory
-        : undefined;
+  // Opencode V2 emits `directory: ""` on session.updated (instead of omitting
+  // it). An empty string is not a usable directory: it used to win the
+  // `?? stored.directory` fallback below, make `if (directory)` false, and
+  // thereby block the stored title from ever being updated.
+  const infoDirectory = (() => {
+    const fromInfo = eventProperties.info?.directory;
+    if (typeof fromInfo === "string" && fromInfo.length > 0) {
+      return fromInfo;
+    }
+    const fromTop = eventProperties.directory;
+    if (typeof fromTop === "string" && fromTop.length > 0) {
+      return fromTop;
+    }
+    return undefined;
+  })();
 
   const infoSessionId =
     typeof eventProperties.info?.id === "string" ? eventProperties.info.id : null;
@@ -236,7 +267,7 @@ function extractSessionTitleUpdate(
         : null;
 
   const sessionDirectory =
-    typeof eventProperties.session?.directory === "string"
+    typeof eventProperties.session?.directory === "string" && eventProperties.session.directory.length > 0
       ? eventProperties.session.directory
       : infoDirectory;
 
@@ -1197,6 +1228,32 @@ async function ensureEventSubscription(directory: string): Promise<void> {
         }
       }
 
+      if (
+        event.type === "session.model.selected" ||
+        event.type === "session.agent.selected"
+      ) {
+        const changedSessionID = event.properties.sessionID;
+        invalidateSessionModel(changedSessionID);
+        const changedTarget = getSessionRouteTarget(changedSessionID);
+
+        if (changedTarget) {
+          logger.info(
+            `[Bot] Session ${event.type === "session.model.selected" ? "model" : "agent"} changed in opencode`,
+            { sessionId: changedSessionID, scopeKey: changedTarget.scopeKey },
+          );
+          safeBackgroundTask({
+            taskName: "pinned.session_model_from_event",
+            task: () => pinnedMessageManager.refreshContextLimit(changedTarget.scopeKey),
+            onError: (pinError) => {
+              logger.debug("[Bot] Failed to refresh pinned model after session switch", {
+                sessionId: changedSessionID,
+                pinError,
+              });
+            },
+          });
+        }
+      }
+
       const sessionTitleUpdate = extractSessionTitleUpdate(event);
       if (sessionTitleUpdate && botInstance) {
         const activeBot = botInstance;
@@ -1304,6 +1361,7 @@ function restoreBoundSessionSubscriptions(): void {
 
 export function createBot(): Bot<Context> {
   clearAllInteractionState(INTERACTION_CLEAR_REASON.BOT_STARTUP);
+  heartbeatStarted();
 
   const botOptions: ConstructorParameters<typeof Bot<Context>>[1] = {};
 
@@ -1367,7 +1425,11 @@ export function createBot(): Bot<Context> {
     return prev(method, payload, signal);
   });
 
-  // Heartbeat for diagnostics: verify the event loop is not blocked
+  // Event-loop heartbeat. NOTE: this only proves the process is not blocked
+  // synchronously. It kept ticking during the 2026-10-19 hang, when the bot
+  // was unable to poll Telegram at all. Health is signalled by the heartbeat
+  // file written after a *successful* getUpdates (see runtime/heartbeat.ts),
+  // which the systemd watchdog checks.
   let heartbeatCounter = 0;
   setInterval(() => {
     heartbeatCounter++;
@@ -1377,7 +1439,8 @@ export function createBot(): Bot<Context> {
     }
   }, 5000);
 
-  // Log all API calls for diagnostics
+  // Log all API calls for diagnostics, bound their duration, and maintain the
+  // functional heartbeat the watchdog relies on.
   let lastGetUpdatesTime = Date.now();
   bot.api.config.use(async (prev, method, payload, signal) => {
     if (method === "getUpdates") {
@@ -1388,8 +1451,34 @@ export function createBot(): Bot<Context> {
     } else if (method === "sendMessage") {
       logger.debug(`[Bot API] sendMessage to chat ${(payload as { chat_id?: number }).chat_id}`);
     }
-    return prev(method, payload, signal);
+
+    // getUpdates long-polls for 30s and is bounded by grammY's polling loop;
+    // leave its signal alone (a wedge there is caught by the heartbeat +
+    // watchdog restart). Every other call gets a hard ceiling.
+    // Cast: grammY (node-fetch v2) types its signal with the `abort-controller`
+    // package, but Node's native AbortSignal is what we create here; node-fetch
+    // handles it fine (it only calls addEventListener).
+    const timeoutMs = TELEGRAM_UPLOAD_METHODS.has(method)
+      ? TELEGRAM_UPLOAD_TIMEOUT_MS
+      : TELEGRAM_API_TIMEOUT_MS;
+    const callSignal = (method === "getUpdates" || signal
+      ? signal
+      : AbortSignal.timeout(timeoutMs)) as Parameters<typeof prev>[2];
+
+    try {
+      const result = await prev(method, payload, callSignal);
+      if (method === "getUpdates") {
+        heartbeatPollSucceeded();
+      }
+      return result;
+    } catch (error) {
+      if (method === "getUpdates") {
+        logger.warn("[Bot] getUpdates failed; heartbeat not refreshed:", error);
+      }
+      throw error;
+    }
   });
+
 
   bot.use((ctx, next) => {
     bindBotInstance(bot);
@@ -1762,14 +1851,17 @@ export function createBot(): Bot<Context> {
       // Get the largest photo (last element in array)
       const largestPhoto = photos[photos.length - 1];
 
-      // Check model capabilities
+      // Check model capabilities (the model belongs to the session; when it has
+      // none yet the backend decides, so do not block on a guess)
       const scopeKey = getScopeFromContext(ctx)?.key ?? GLOBAL_SCOPE_KEY;
-      const storedModel = getStoredModel(scopeKey);
-      const capabilities = await getModelCapabilities(storedModel.providerID, storedModel.modelID);
+      const sessionModel = await readScopeSessionModel(scopeKey);
+      const capabilities = sessionModel?.providerID
+        ? await getModelCapabilities(sessionModel.providerID, sessionModel.modelID)
+        : null;
 
-      if (!supportsInput(capabilities, "image")) {
+      if (capabilities && !supportsInput(capabilities, "image")) {
         logger.warn(
-          `[Bot] Model ${storedModel.providerID}/${storedModel.modelID} doesn't support image input`,
+          `[Bot] Model ${sessionModel?.providerID}/${sessionModel?.modelID} doesn't support image input`,
         );
         await ctx.reply(t("bot.photo_model_no_image"));
 

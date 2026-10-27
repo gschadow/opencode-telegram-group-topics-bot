@@ -6,7 +6,9 @@ import {
   isTelegramMessageNotModifiedError,
   retryOnTelegramRateLimit,
 } from "../utils/send-with-markdown-fallback.js";
-import { selectModel, fetchCurrentModel, getModelSelectionLists } from "../../model/manager.js";
+import { getModelSelectionLists } from "../../model/manager.js";
+import { readScopeSessionModel, writeSessionModel } from "../../model/session-state.js";
+import { getCurrentSession } from "../../session/manager.js";
 import { formatModelForDisplay } from "../../model/types.js";
 import type { FavoriteModel, ModelInfo, ModelSelectionLists } from "../../model/types.js";
 import { formatVariantForButton } from "../../variant/manager.js";
@@ -375,7 +377,7 @@ async function handleCatalogPage(ctx: Context, page: number): Promise<void> {
   try {
     const scopeKey = getScopeKeyFromContext(ctx);
     const filter = getActiveModelFilter(ctx);
-    const currentModel = fetchCurrentModel(scopeKey);
+    const currentModel = (await readScopeSessionModel(scopeKey)) ?? undefined;
     const catalogModels = filterCatalogModels(await getCatalogModels(), filter);
 
     if (catalogModels.length === 0) {
@@ -418,7 +420,7 @@ async function handleCatalogPage(ctx: Context, page: number): Promise<void> {
 async function openCatalogBrowser(ctx: Context): Promise<void> {
   try {
     const scopeKey = getScopeKeyFromContext(ctx);
-    const currentModel = fetchCurrentModel(scopeKey);
+    const currentModel = (await readScopeSessionModel(scopeKey)) ?? undefined;
     const catalogModels = await getCatalogModels();
 
     if (catalogModels.length === 0) {
@@ -471,7 +473,7 @@ async function openFilteredCatalog(ctx: Context, filter: string): Promise<void> 
   }
 
   const scopeKey = getScopeKeyFromContext(ctx);
-  const currentModel = fetchCurrentModel(scopeKey);
+  const currentModel = (await readScopeSessionModel(scopeKey)) ?? undefined;
   const { totalPages } = calculateModelsPaginationRange(
     matches.length,
     0,
@@ -493,7 +495,7 @@ async function openFilteredCatalog(ctx: Context, filter: string): Promise<void> 
 async function showFavoritesMenu(ctx: Context): Promise<void> {
   try {
     const scopeKey = getScopeKeyFromContext(ctx);
-    const currentModel = fetchCurrentModel(scopeKey);
+    const currentModel = (await readScopeSessionModel(scopeKey)) ?? undefined;
     const { text, keyboard, choices } = await buildFavoritesMenuView(currentModel);
 
     appendInlineMenuCancelButton(keyboard, "model");
@@ -586,8 +588,26 @@ export async function handleModelSelect(ctx: Context): Promise<boolean> {
       variant: "default", // Reset to default when switching models
     };
 
-    // Select model and persist
-    selectModel(modelInfo, scopeKey);
+    // The model belongs to the session: persist the switch in the backend so
+    // every client (TUI, web) sees it. The bot stores nothing of its own.
+    const session = getCurrentSession(scopeKey);
+
+    if (!session) {
+      clearActiveInlineMenu("model_select_no_session", scopeKey);
+      await ctx
+        .answerCallbackQuery({ text: t("model.no_session_callback"), show_alert: true })
+        .catch(() => {});
+      return true;
+    }
+
+    const applied = await writeSessionModel(session.id, modelInfo);
+
+    if (!applied) {
+      await ctx
+        .answerCallbackQuery({ text: t("model.unavailable_callback"), show_alert: true })
+        .catch(() => {});
+      return true;
+    }
 
     // Update keyboard manager state (may not be initialized if no session selected)
     keyboardManager.updateModel(modelInfo, scopeKey);
@@ -729,7 +749,7 @@ export async function showModelSelectionMenu(
     }
 
     const scopeKey = getScopeKeyFromContext(ctx);
-    const currentModel = fetchCurrentModel(scopeKey);
+    const currentModel = (await readScopeSessionModel(scopeKey)) ?? undefined;
     const { text, keyboard, choices } = await buildFavoritesMenuView(currentModel);
 
     await replyWithInlineMenu(ctx, {

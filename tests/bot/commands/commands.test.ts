@@ -410,9 +410,6 @@ describe("bot/commands/commands", () => {
       directory: "D:\\Projects\\Repo",
       command: "poem",
       arguments: "",
-      agent: "build",
-      model: "openai/gpt-5",
-      variant: "default",
     });
   });
 
@@ -472,9 +469,6 @@ describe("bot/commands/commands", () => {
       directory: "D:\\Projects\\Repo",
       command: "poem",
       arguments: "about spring",
-      agent: "build",
-      model: "openai/gpt-5",
-      variant: "default",
     });
   });
 

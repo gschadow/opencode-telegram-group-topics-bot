@@ -47,8 +47,11 @@ vi.mock("../../../src/agent/manager.js", () => ({
   resolveProjectAgent: vi.fn(async (agent: string) => agent),
 }));
 
-vi.mock("../../../src/model/manager.js", () => ({
-  getStoredModel: mocked.getStoredModelMock,
+vi.mock("../../../src/model/session-state.js", () => ({
+  // The session owns the model/agent; the bot only reports them.
+  readSessionModel: mocked.getStoredModelMock,
+  readSessionAgent: vi.fn(async () => "builder"),
+  readScopeSessionModel: mocked.getStoredModelMock,
 }));
 
 vi.mock("../../../src/variant/manager.js", () => ({
@@ -288,9 +291,6 @@ describe("bot/handlers/prompt", () => {
           text: '[Telegram] Gunther Schadow (@gschadow) says through group "Test Group", chat id -100123, thread 555:\n\nTest',
         },
       ],
-      agent: "builder",
-      model: { providerID: "openai", modelID: "gpt-5" },
-      variant: "fast",
     });
     expect(consumePromptResponseMode("session-1")).toBe("text_and_tts");
   });
