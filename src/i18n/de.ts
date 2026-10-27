@@ -334,8 +334,14 @@ export const de: I18nDictionary = {
     "ℹ️ Füge Modelle in OpenCode CLI zu den Favoriten hinzu, damit sie oben angezeigt werden.",
   "model.menu.error": "🔴 Modellliste konnte nicht geladen werden",
   "model.menu.browse": "📚 Alle Modelle:",
+  "model.menu.browse_filtered": "📚 Modelle mit \"{filter}\" ({count}):",
+  "model.menu.filter_hint":
+    "💡 Tipp: /models ollama zeigt nur Modelle, deren Anbieter/Name den Text enthält.",
   "model.menu.browse_empty": "Keine Modelle auf dieser Seite",
   "model.menu.page_indicator": "Seite {current}/{total}",
+  "model.button.clear_filter": "✖️ Filter löschen",
+  "model.filter.no_match":
+    "🔍 Keine Modelle passen zu \"{filter}\".\n\nAnbieter: {providers}\n\nNutze /models ohne Filter, um alles zu sehen.",
   "model.button.all_models": "📚 Alle Modelle",
   "model.button.favorites": "⭐ Favoriten",
   "model.button.prev_page": "⬅️ Zurück",
@@ -579,7 +585,7 @@ export const de: I18nDictionary = {
   "mcps.connect_error": "🔴 Failed to connect {name}",
   "mcps.disconnect_error": "🔴 Failed to disconnect {name}",
   "cmd.description.mcps": "List MCP server statuses",
-  "cmd.description.models": "Select model",
+  "cmd.description.models": "Modell auswählen (mit Text filtern, z. B. /models ollama)",
   "skills.select": "Choose an OpenCode skill:",
   "skills.empty": "📭 No OpenCode skills are available for this project.",
   "skills.fetch_error": "🔴 Failed to load OpenCode skills.",

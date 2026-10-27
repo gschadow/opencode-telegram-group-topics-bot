@@ -1,5 +1,11 @@
 import { Context, InlineKeyboard } from "grammy";
 import { opencodeClient } from "../../opencode/client.js";
+import { interactionManager } from "../../interaction/manager.js";
+import type { InteractionMetadata } from "../../interaction/types.js";
+import {
+  isTelegramMessageNotModifiedError,
+  retryOnTelegramRateLimit,
+} from "../utils/send-with-markdown-fallback.js";
 import { selectModel, fetchCurrentModel, getModelSelectionLists } from "../../model/manager.js";
 import { formatModelForDisplay } from "../../model/types.js";
 import type { FavoriteModel, ModelInfo, ModelSelectionLists } from "../../model/types.js";
@@ -28,6 +34,8 @@ import {
 const MODEL_CATALOG_PAGE_CALLBACK_PREFIX = "model:page:";
 const MODEL_BROWSE_CALLBACK = "model:browse";
 const MODEL_FAVORITES_CALLBACK = "model:favorites";
+const MODEL_CLEAR_FILTER_CALLBACK = "model:clear-filter";
+const MODEL_FILTER_METADATA_KEY = "modelFilter";
 const MAX_INLINE_BUTTON_LABEL_LENGTH = 64;
 
 interface CatalogModel {
@@ -58,6 +66,73 @@ async function getCatalogModels(): Promise<CatalogModel[]> {
   }
 
   return models;
+}
+
+/**
+ * Normalize a user supplied model filter.
+ * Returns null for "no filter" (empty/whitespace only input).
+ */
+export function normalizeModelFilter(raw: unknown): string | null {
+  if (typeof raw !== "string") {
+    return null;
+  }
+
+  const normalized = raw.trim().replace(/\s+/g, " ").toLowerCase();
+
+  return normalized.length > 0 ? normalized : null;
+}
+
+/**
+ * Keep the catalog entries whose "provider/model" id contains the filter.
+ * A filter never matches across the provider separator, so "llama" finds
+ * "ollama/llama..." but "ollama google" finds nothing.
+ */
+export function filterCatalogModels(
+  models: CatalogModel[],
+  filter: string | null,
+): CatalogModel[] {
+  const needle = normalizeModelFilter(filter);
+
+  if (!needle) {
+    return models;
+  }
+
+  return models.filter((model) =>
+    `${model.providerID}/${model.modelID}`.toLowerCase().includes(needle),
+  );
+}
+
+function getScopeMetadata(scopeKey: string): InteractionMetadata | null {
+  return interactionManager.getSnapshot(scopeKey)?.metadata ?? null;
+}
+
+function getActiveModelFilter(ctx: Context): string | null {
+  const metadata = getScopeMetadata(getScopeKeyFromContext(ctx));
+
+  if (!metadata) {
+    return null;
+  }
+
+  return normalizeModelFilter(metadata[MODEL_FILTER_METADATA_KEY]);
+}
+
+function setActiveModelFilter(ctx: Context, filter: string | null): void {
+  const scopeKey = getScopeKeyFromContext(ctx);
+  const state = interactionManager.getSnapshot(scopeKey);
+
+  if (!state || state.kind !== "inline") {
+    return;
+  }
+
+  const metadata: InteractionMetadata = { ...state.metadata };
+
+  if (filter) {
+    metadata[MODEL_FILTER_METADATA_KEY] = filter;
+  } else {
+    delete metadata[MODEL_FILTER_METADATA_KEY];
+  }
+
+  interactionManager.transition({ metadata }, scopeKey);
 }
 
 export function calculateModelsPaginationRange(
@@ -103,23 +178,41 @@ function formatCatalogModelButtonLabel(model: CatalogModel, isActive: boolean): 
   return `${prefix}${fullLabel.slice(0, Math.max(0, MAX_INLINE_BUTTON_LABEL_LENGTH - prefix.length - 3))}...`;
 }
 
-function buildModelCatalogMenuText(page: number, totalPages: number): string {
-  const baseText = t("model.menu.browse");
+function buildModelCatalogMenuText(
+  page: number,
+  totalPages: number,
+  options?: { filter?: string | null; count?: number },
+): string {
+  const filter = normalizeModelFilter(options?.filter);
+  const baseText = filter
+    ? t("model.menu.browse_filtered", {
+        filter,
+        count: String(options?.count ?? 0),
+      })
+    : t("model.menu.browse");
+  const lines = [baseText];
 
-  if (totalPages <= 1) {
-    return baseText;
+  if (totalPages > 1) {
+    lines.push(
+      t("model.menu.page_indicator", {
+        current: String(page + 1),
+        total: String(totalPages),
+      }),
+    );
   }
 
-  return `${baseText}\n\n${t("model.menu.page_indicator", {
-    current: String(page + 1),
-    total: String(totalPages),
-  })}`;
+  if (page === 0) {
+    lines.push(t("model.menu.filter_hint"));
+  }
+
+  return lines.join("\n\n");
 }
 
 function buildModelCatalogKeyboard(
   catalogModels: CatalogModel[],
   page: number,
   currentModel?: ModelInfo,
+  filter?: string | null,
 ): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   const pageSize = config.bot.modelsListLimit;
@@ -158,16 +251,43 @@ function buildModelCatalogKeyboard(
     keyboard.row();
   }
 
-  keyboard.text(t("model.button.favorites"), MODEL_FAVORITES_CALLBACK).row();
+  keyboard.text(t("model.button.favorites"), MODEL_FAVORITES_CALLBACK);
+
+  if (normalizeModelFilter(filter)) {
+    keyboard.text(t("model.button.clear_filter"), MODEL_CLEAR_FILTER_CALLBACK);
+  }
+
+  keyboard.row();
 
   return keyboard;
+}
+
+/**
+ * Edit the catalog menu message, tolerating "message is not modified" and
+ * Telegram flood control (a fast page-tapper otherwise sees the menu freeze).
+ */
+async function editCatalogMessage(
+  ctx: Context,
+  text: string,
+  keyboard: InlineKeyboard,
+): Promise<void> {
+  try {
+    await retryOnTelegramRateLimit(() => ctx.editMessageText(text, { reply_markup: keyboard }));
+  } catch (err) {
+    if (isTelegramMessageNotModifiedError(err)) {
+      return;
+    }
+
+    throw err;
+  }
 }
 
 async function handleCatalogPage(ctx: Context, page: number): Promise<void> {
   try {
     const scopeKey = getScopeKeyFromContext(ctx);
+    const filter = getActiveModelFilter(ctx);
     const currentModel = fetchCurrentModel(scopeKey);
-    const catalogModels = await getCatalogModels();
+    const catalogModels = filterCatalogModels(await getCatalogModels(), filter);
 
     if (catalogModels.length === 0) {
       await ctx.answerCallbackQuery({ text: t("model.page_empty_callback") });
@@ -186,16 +306,21 @@ async function handleCatalogPage(ctx: Context, page: number): Promise<void> {
       return;
     }
 
-    const keyboard = buildModelCatalogKeyboard(catalogModels, normalizedPage, currentModel);
+    const keyboard = buildModelCatalogKeyboard(catalogModels, normalizedPage, currentModel, filter);
     appendInlineMenuCancelButton(keyboard, "model");
 
-    await ctx.editMessageText(buildModelCatalogMenuText(normalizedPage, totalPages), {
-      reply_markup: keyboard,
-    });
     await ctx.answerCallbackQuery();
+    await editCatalogMessage(
+      ctx,
+      buildModelCatalogMenuText(normalizedPage, totalPages, {
+        filter,
+        count: catalogModels.length,
+      }),
+      keyboard,
+    );
   } catch (err) {
     logger.error("[ModelHandler] Error loading model catalog page:", err);
-    await ctx.answerCallbackQuery({ text: t("model.page_load_error_callback") });
+    await ctx.answerCallbackQuery({ text: t("model.page_load_error_callback") }).catch(() => {});
   }
 }
 
@@ -210,6 +335,8 @@ async function openCatalogBrowser(ctx: Context): Promise<void> {
       return;
     }
 
+    setActiveModelFilter(ctx, null);
+
     const { totalPages } = calculateModelsPaginationRange(
       catalogModels.length,
       0,
@@ -218,14 +345,55 @@ async function openCatalogBrowser(ctx: Context): Promise<void> {
     const keyboard = buildModelCatalogKeyboard(catalogModels, 0, currentModel);
     appendInlineMenuCancelButton(keyboard, "model");
 
-    await ctx.editMessageText(buildModelCatalogMenuText(0, totalPages), {
-      reply_markup: keyboard,
-    });
     await ctx.answerCallbackQuery();
+    await editCatalogMessage(
+      ctx,
+      buildModelCatalogMenuText(0, totalPages, { count: catalogModels.length }),
+      keyboard,
+    );
   } catch (err) {
     logger.error("[ModelHandler] Error opening model catalog:", err);
-    await ctx.answerCallbackQuery({ text: t("model.browse_error") });
+    await ctx.answerCallbackQuery({ text: t("model.browse_error") }).catch(() => {});
   }
+}
+
+/**
+ * Open the catalog filtered by a substring, as a fresh message.
+ * Used by `/models <filter>`.
+ */
+async function openFilteredCatalog(ctx: Context, filter: string): Promise<void> {
+  const catalogModels = await getCatalogModels();
+  const matches = filterCatalogModels(catalogModels, filter);
+
+  if (matches.length === 0) {
+    const providers = [...new Set(catalogModels.map((model) => model.providerID))];
+    const threadId = getScopeFromContext(ctx)?.threadId ?? null;
+
+    await ctx.reply(
+      t("model.filter.no_match", {
+        filter,
+        providers: providers.join(", "),
+      }),
+      getThreadSendOptions(threadId),
+    );
+    return;
+  }
+
+  const scopeKey = getScopeKeyFromContext(ctx);
+  const currentModel = fetchCurrentModel(scopeKey);
+  const { totalPages } = calculateModelsPaginationRange(
+    matches.length,
+    0,
+    config.bot.modelsListLimit,
+  );
+  const keyboard = buildModelCatalogKeyboard(matches, 0, currentModel, filter);
+
+  await replyWithInlineMenu(ctx, {
+    menuKind: "model",
+    text: buildModelCatalogMenuText(0, totalPages, { filter, count: matches.length }),
+    keyboard,
+    metadata: { [MODEL_FILTER_METADATA_KEY]: filter },
+  });
 }
 
 async function showFavoritesMenu(ctx: Context): Promise<void> {
@@ -236,13 +404,11 @@ async function showFavoritesMenu(ctx: Context): Promise<void> {
 
     appendInlineMenuCancelButton(keyboard, "model");
 
-    await ctx.editMessageText(text, {
-      reply_markup: keyboard,
-    });
     await ctx.answerCallbackQuery();
+    await editCatalogMessage(ctx, text, keyboard);
   } catch (err) {
     logger.error("[ModelHandler] Error showing favorites menu:", err);
-    await ctx.answerCallbackQuery({ text: t("model.menu.error") });
+    await ctx.answerCallbackQuery({ text: t("model.menu.error") }).catch(() => {});
   }
 }
 
@@ -258,6 +424,8 @@ function buildModelSelectionMenuText(modelLists: ModelSelectionLists): string {
   if (modelLists.recent.length === 0) {
     lines.push(t("model.menu.recent_empty"));
   }
+
+  lines.push(t("model.menu.filter_hint"));
 
   return lines.join("\n");
 }
@@ -294,6 +462,12 @@ export async function handleModelSelect(ctx: Context): Promise<boolean> {
     }
 
     if (callbackQuery.data === MODEL_BROWSE_CALLBACK) {
+      await openCatalogBrowser(ctx);
+      return true;
+    }
+
+    if (callbackQuery.data === MODEL_CLEAR_FILTER_CALLBACK) {
+      setActiveModelFilter(ctx, null);
       await openCatalogBrowser(ctx);
       return true;
     }
@@ -431,9 +605,20 @@ async function buildFavoritesMenuView(
 /**
  * Show model selection menu
  * @param ctx grammY context
+ * @param rawFilter optional substring filter from `/models <filter>`
  */
-export async function showModelSelectionMenu(ctx: Context): Promise<void> {
+export async function showModelSelectionMenu(
+  ctx: Context,
+  rawFilter?: string | null,
+): Promise<void> {
   try {
+    const filter = normalizeModelFilter(rawFilter);
+
+    if (filter) {
+      await openFilteredCatalog(ctx, filter);
+      return;
+    }
+
     const scopeKey = getScopeKeyFromContext(ctx);
     const currentModel = fetchCurrentModel(scopeKey);
     const { text, keyboard } = await buildFavoritesMenuView(currentModel);

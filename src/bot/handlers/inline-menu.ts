@@ -1,6 +1,6 @@
 import { Context, InlineKeyboard } from "grammy";
-import { interactionManager } from "../../interaction/manager.js";
-import type { InteractionState } from "../../interaction/types.js";
+import { interactionManager, DEFAULT_ALLOWED_INTERACTION_COMMANDS } from "../../interaction/manager.js";
+import type { InteractionMetadata, InteractionState } from "../../interaction/types.js";
 import { logger } from "../../utils/logger.js";
 import { t } from "../../i18n/index.js";
 import { getScopeFromContext, getScopeKeyFromContext, getThreadSendOptions } from "../scope.js";
@@ -20,6 +20,21 @@ const INLINE_MENU_KINDS = [
   "mcp",
 ] as const;
 
+/**
+ * Slash commands that (re)open a menu instead of answering the active one.
+ * They must stay usable while an inline menu is open — otherwise re-filtering
+ * or switching menus forces the user to cancel first. Each of them replaces
+ * the current menu via `interactionManager.start`.
+ */
+const INLINE_MENU_REOPEN_COMMANDS = [
+  "/models",
+  "/projects",
+  "/sessions",
+  "/open",
+  "/tasklist",
+  "/mcps",
+];
+
 export type InlineMenuKind = (typeof INLINE_MENU_KINDS)[number];
 
 interface ActiveInlineMenuMetadata {
@@ -37,6 +52,7 @@ interface InlineMenuReplyOptions {
   text: string;
   keyboard: InlineKeyboard;
   parseMode?: "Markdown" | "HTML";
+  metadata?: InteractionMetadata;
 }
 
 function isInlineMenuKind(value: string): value is InlineMenuKind {
@@ -174,7 +190,9 @@ export async function replyWithInlineMenu(
     {
       kind: "inline",
       expectedInput: "callback",
+      allowedCommands: [...DEFAULT_ALLOWED_INTERACTION_COMMANDS, ...INLINE_MENU_REOPEN_COMMANDS],
       metadata: {
+        ...(options.metadata ?? {}),
         menuKind: options.menuKind,
         messageId: message.message_id,
         ...(suspendedTaskInteraction

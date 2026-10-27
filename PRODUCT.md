@@ -121,6 +121,7 @@ Interaction routing rules:
 - Only one interactive flow can be active at a time (inline menu, permission, question, rename, commands, scheduled task creation)
 - While an interaction is active, unrelated input is blocked with a contextual hint
 - Allowed utility commands during active interactions: `/help`, `/status`, `/abort`
+- Commands that simply open a menu (`/models`, `/projects`, `/sessions`, `/open`, `/tasklist`, `/mcps`) stay usable while an inline menu is open; they replace it
 - Unknown slash commands return an explicit fallback message
 - Interaction flows do not expire automatically and wait for explicit completion (`answer`, `cancel`, `/abort`, reset/cleanup)
 
@@ -130,6 +131,8 @@ Model picker behavior:
 - Favorites are shown first, recent models are shown after favorites
 - Models already present in favorites are not duplicated in recent
 - Default configured model (`OPENCODE_MODEL_PROVIDER` + `OPENCODE_MODEL_ID`) is treated as favorite
+- `/models <text>` opens the catalog pre-filtered to models whose `provider/model` id contains `<text>` (case-insensitive), e.g. `/models ollama`; the filter survives paging and can be removed with the "Clear filter" button
+- With a large catalog (~150 models) the filter is the fast path — unfiltered browsing is 10 models per page
 
 ### Main features already implemented
 

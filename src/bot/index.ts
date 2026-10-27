@@ -1498,7 +1498,7 @@ export function createBot(): Bot<Context> {
   bot.command(BOT_COMMAND.COMMANDS, commandsCommand);
   bot.command(BOT_COMMAND.SKILLS, skillsCommand);
   bot.command(BOT_COMMAND.MCPS, mcpsCommand);
-  bot.command(BOT_COMMAND.MODELS, (ctx) => showModelSelectionMenu(ctx));
+  bot.command(BOT_COMMAND.MODELS, (ctx) => showModelSelectionMenu(ctx, ctx.match));
   bot.command(BOT_COMMAND.COSTLIMIT, costLimitCommand);
   bot.command(BOT_COMMAND.COMPACT, async (ctx) => {
     logger.debug(`[Bot] /compact command received`);
