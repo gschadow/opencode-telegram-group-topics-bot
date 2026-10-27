@@ -36,8 +36,11 @@ function ensureSessionsLoaded(): void {
 
   const scopedSessions = getScopedSessions();
   for (const [scopeKey, sessionInfo] of Object.entries(scopedSessions)) {
-    if (!sessionInfo.id || !sessionInfo.title || !sessionInfo.directory) {
-      logger.warn(`[SessionManager] Skipping invalid session for scope ${scopeKey}: missing id/title/directory`);
+    // Empty title is valid: opencode V2 reports "" for a new session until its
+    // title is generated. Requiring a title here dropped such bindings on every
+    // bot restart and made the group create a brand-new session.
+    if (!sessionInfo.id || !sessionInfo.directory) {
+      logger.warn(`[SessionManager] Skipping invalid session for scope ${scopeKey}: missing id/directory`);
       continue;
     }
 

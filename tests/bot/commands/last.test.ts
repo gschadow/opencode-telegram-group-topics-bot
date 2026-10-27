@@ -58,8 +58,10 @@ describe("bot/commands/last", () => {
 
   it("shows the latest visible turn in the current thread", async () => {
     const replyMock = vi.fn().mockResolvedValue(undefined);
+    const sendMessageMock = vi.fn().mockResolvedValue(undefined);
     const ctx = {
       chat: { id: -100, type: "supergroup" },
+      api: { sendMessage: sendMessageMock },
       message: { text: "/last", message_thread_id: 22 },
       reply: replyMock,
     } as unknown as Context;
@@ -69,10 +71,13 @@ describe("bot/commands/last", () => {
     expect(mocked.sessionMessagesMock).toHaveBeenCalledWith({
       sessionID: "session-1",
       directory: "/repo",
+      order: "desc",
+      limit: 200,
     });
-    expect(replyMock).toHaveBeenCalledWith(
+    expect(sendMessageMock).toHaveBeenCalledWith(
+      -100,
       `${t("last.title")}\n\n${t("sessions.preview.agent")} Latest agent reply`,
-      { message_thread_id: 22 },
+      { message_thread_id: 22, parse_mode: "MarkdownV2" },
     );
   });
 
@@ -91,17 +96,20 @@ describe("bot/commands/last", () => {
       error: null,
     });
     const replyMock = vi.fn().mockResolvedValue(undefined);
+    const sendMessageMock = vi.fn().mockResolvedValue(undefined);
     const ctx = {
       chat: { id: -100, type: "supergroup" },
+      api: { sendMessage: sendMessageMock },
       message: { text: "/last", message_thread_id: 22 },
       reply: replyMock,
     } as unknown as Context;
 
     await lastCommand(ctx as never);
 
-    expect(replyMock).toHaveBeenCalledWith(
+    expect(sendMessageMock).toHaveBeenCalledWith(
+      -100,
       `${t("last.title")}\n\n${t("sessions.preview.agent")} Latest completed agent reply`,
-      { message_thread_id: 22 },
+      { message_thread_id: 22, parse_mode: "MarkdownV2" },
     );
   });
 
@@ -124,17 +132,20 @@ describe("bot/commands/last", () => {
       error: null,
     });
     const replyMock = vi.fn().mockResolvedValue(undefined);
+    const sendMessageMock = vi.fn().mockResolvedValue(undefined);
     const ctx = {
       chat: { id: -100, type: "supergroup" },
+      api: { sendMessage: sendMessageMock },
       message: { text: "/last", message_thread_id: 22 },
       reply: replyMock,
     } as unknown as Context;
 
     await lastCommand(ctx as never);
 
-    expect(replyMock).toHaveBeenCalledWith(
+    expect(sendMessageMock).toHaveBeenCalledWith(
+      -100,
       `${t("last.title")}\n\n${t("sessions.preview.agent")} Actual latest final reply`,
-      { message_thread_id: 22 },
+      { message_thread_id: 22, parse_mode: "MarkdownV2" },
     );
   });
 
@@ -166,6 +177,8 @@ describe("bot/commands/last", () => {
     expect(mocked.sessionMessagesMock).toHaveBeenCalledWith({
       sessionID: "session-1",
       directory: "/repo",
+      order: "desc",
+      limit: 200,
     });
   });
 

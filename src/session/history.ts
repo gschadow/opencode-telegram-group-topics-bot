@@ -42,6 +42,22 @@ export function truncateText(text: string, maxLength: number): string {
   return `${clipped}...`;
 }
 
+/**
+ * The v2 message endpoint returns history in pages (50 by default, 200 max)
+ * starting from the end named by `order`. `/last` and the session previews
+ * need the NEWEST messages, so they must ask for `order: "desc"`. Asking
+ * without it returns the OLDEST page, which made the bot show an ancient turn
+ * — usually the user's own prompt — in any session longer than one page.
+ */
+const NEWEST_MESSAGES_PAGE_LIMIT = 200;
+
+function resolveHistoryLimit(limit: number | undefined): number {
+  if (typeof limit !== "number" || !Number.isFinite(limit) || limit <= 0) {
+    return NEWEST_MESSAGES_PAGE_LIMIT;
+  }
+  return Math.min(Math.max(Math.trunc(limit), 1), NEWEST_MESSAGES_PAGE_LIMIT);
+}
+
 export async function loadSessionHistoryItems(
   sessionId: string,
   directory: string,
@@ -51,7 +67,8 @@ export async function loadSessionHistoryItems(
     const parameters = {
       sessionID: sessionId,
       directory,
-      ...(typeof limit === "number" ? { limit } : {}),
+      order: "desc" as const,
+      limit: resolveHistoryLimit(limit),
     };
 
     const { data: messages, error } = await opencodeClient.session.messages(parameters);

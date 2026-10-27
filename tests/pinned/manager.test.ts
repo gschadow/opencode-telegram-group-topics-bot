@@ -262,6 +262,32 @@ describe("pinned manager scoped state", () => {
     );
   });
 
+  it("re-syncs an existing session's title into the pinned message", async () => {
+    const api = createApi();
+    setCurrentProject({ id: "p1", worktree: "/repo/a" }, "chat:-1:10");
+    setCurrentModel({ providerID: "openai", modelID: "gpt-5", variant: "default" }, "chat:-1:10");
+
+    pinnedMessageManager.initialize(api as never, -1, "chat:-1:10", 10);
+    await pinnedMessageManager.onSessionChange("s1", "", "chat:-1:10");
+    api.editMessageText.mockClear();
+
+    opencodeMocks.get.mockResolvedValue({
+      data: { id: "s1", title: "Generated title", location: { directory: "/repo/a" } },
+      error: null,
+    });
+
+    await pinnedMessageManager.onExistingSession("s1", "", "/repo/a", "chat:-1:10");
+
+    expect(pinnedMessageManager.getState("chat:-1:10")).toEqual(
+      expect.objectContaining({ sessionId: "s1", sessionTitle: "Generated title" }),
+    );
+    expect(api.editMessageText).toHaveBeenCalledWith(
+      -1,
+      100,
+      expect.stringContaining("Generated title"),
+    );
+  });
+
   it("shows the git branch for linked worktree projects", async () => {
     const tempRoot = await mkdtemp(path.join(os.tmpdir(), "pinned-manager-"));
     tempDirs.push(tempRoot);

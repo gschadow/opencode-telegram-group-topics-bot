@@ -298,7 +298,11 @@ function sanitizeSessionInfo(value: unknown): SessionInfo | undefined {
   const id = typeof value.id === "string" ? value.id : "";
   const title = typeof value.title === "string" ? value.title : "";
   const directory = typeof value.directory === "string" ? value.directory : "";
-  if (!id || !title || !directory) {
+  // Opencode V2 returns title "" for a freshly created session until it is
+  // generated, so an empty title must NOT invalidate an otherwise usable
+  // binding (it used to be dropped here, silently orphaning the group's
+  // session on the next bot restart).
+  if (!id || !directory) {
     return undefined;
   }
 
