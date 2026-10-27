@@ -32,11 +32,23 @@ import {
 } from "../scope.js";
 
 const MODEL_CATALOG_PAGE_CALLBACK_PREFIX = "model:page:";
+const MODEL_PICK_CALLBACK_PREFIX = "model:pick:";
 const MODEL_BROWSE_CALLBACK = "model:browse";
 const MODEL_FAVORITES_CALLBACK = "model:favorites";
 const MODEL_CLEAR_FILTER_CALLBACK = "model:clear-filter";
 const MODEL_FILTER_METADATA_KEY = "modelFilter";
+const MODEL_CHOICES_METADATA_KEY = "modelChoices";
 const MAX_INLINE_BUTTON_LABEL_LENGTH = 64;
+/**
+ * Telegram rejects the whole message when any `callback_data` exceeds 64 BYTES
+ * (400 BUTTON_DATA_INVALID). Ollama model ids like
+ * "hf.co/hauhaucs/qwen3.6-35b-a3b-uncensored-hauhaucs-aggressive:latest" blow
+ * past that when embedded as "model:<provider>:<modelID>" — which is exactly
+ * what made the catalog freeze when it reached the ollama pages. Model buttons
+ * therefore carry an index into the current menu's choice list, kept in the
+ * interaction metadata.
+ */
+const MODEL_PICK_MAX_INDEX = 999;
 
 interface CatalogModel {
   providerID: string;
@@ -106,17 +118,76 @@ function getScopeMetadata(scopeKey: string): InteractionMetadata | null {
   return interactionManager.getSnapshot(scopeKey)?.metadata ?? null;
 }
 
-function getActiveModelFilter(ctx: Context): string | null {
-  const metadata = getScopeMetadata(getScopeKeyFromContext(ctx));
+function isCatalogModel(value: unknown): value is CatalogModel {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
 
-  if (!metadata) {
+  const candidate = value as { providerID?: unknown; modelID?: unknown };
+
+  return typeof candidate.providerID === "string" && typeof candidate.modelID === "string";
+}
+
+function getActiveModelChoices(ctx: Context): CatalogModel[] | null {
+  const metadata = getScopeMetadata(getScopeKeyFromContext(ctx));
+  const choices = metadata?.[MODEL_CHOICES_METADATA_KEY];
+
+  if (!Array.isArray(choices) || !choices.every(isCatalogModel)) {
     return null;
   }
 
-  return normalizeModelFilter(metadata[MODEL_FILTER_METADATA_KEY]);
+  return choices;
 }
 
-function setActiveModelFilter(ctx: Context, filter: string | null): void {
+export function parseModelPickIndex(data: string): number | null {
+  if (!data.startsWith(MODEL_PICK_CALLBACK_PREFIX)) {
+    return null;
+  }
+
+  const rawIndex = data.slice(MODEL_PICK_CALLBACK_PREFIX.length);
+
+  if (!/^\d+$/.test(rawIndex)) {
+    return null;
+  }
+
+  const index = Number.parseInt(rawIndex, 10);
+
+  return index <= MODEL_PICK_MAX_INDEX ? index : null;
+}
+
+function formatModelPickCallback(index: number): string {
+  return `${MODEL_PICK_CALLBACK_PREFIX}${index}`;
+}
+
+/**
+ * Resolve a model button callback to the model it points at.
+ * Buttons carry an index into the current menu's choice list (64-byte
+ * callback_data limit); the legacy "model:<provider>:<modelID>" form is still
+ * accepted for messages that survived a restart.
+ */
+export function resolveSelectedModel(
+  ctx: Context,
+  callbackData: string,
+): { providerID: string; modelID: string } | null {
+  if (callbackData.startsWith(MODEL_PICK_CALLBACK_PREFIX)) {
+    const index = parseModelPickIndex(callbackData);
+    const choice = index === null ? undefined : getActiveModelChoices(ctx)?.[index];
+
+    return choice ? { providerID: choice.providerID, modelID: choice.modelID } : null;
+  }
+
+  const parts = callbackData.split(":");
+  if (parts.length < 3 || parts[0] !== "model") {
+    return null;
+  }
+
+  return { providerID: parts[1], modelID: parts.slice(2).join(":") };
+}
+
+function setActiveModelMenuState(
+  ctx: Context,
+  options: { choices?: CatalogModel[] | null; filter?: string | null },
+): void {
   const scopeKey = getScopeKeyFromContext(ctx);
   const state = interactionManager.getSnapshot(scopeKey);
 
@@ -125,6 +196,7 @@ function setActiveModelFilter(ctx: Context, filter: string | null): void {
   }
 
   const metadata: InteractionMetadata = { ...state.metadata };
+  const filter = normalizeModelFilter(options.filter);
 
   if (filter) {
     metadata[MODEL_FILTER_METADATA_KEY] = filter;
@@ -132,7 +204,23 @@ function setActiveModelFilter(ctx: Context, filter: string | null): void {
     delete metadata[MODEL_FILTER_METADATA_KEY];
   }
 
+  if (options.choices) {
+    metadata[MODEL_CHOICES_METADATA_KEY] = options.choices;
+  } else {
+    delete metadata[MODEL_CHOICES_METADATA_KEY];
+  }
+
   interactionManager.transition({ metadata }, scopeKey);
+}
+
+function getActiveModelFilter(ctx: Context): string | null {
+  const metadata = getScopeMetadata(getScopeKeyFromContext(ctx));
+
+  if (!metadata) {
+    return null;
+  }
+
+  return normalizeModelFilter(metadata[MODEL_FILTER_METADATA_KEY]);
 }
 
 export function calculateModelsPaginationRange(
@@ -223,14 +311,15 @@ function buildModelCatalogKeyboard(
     endIndex,
   } = calculateModelsPaginationRange(catalogModels.length, page, pageSize);
 
-  catalogModels.slice(startIndex, endIndex).forEach((model) => {
+  catalogModels.slice(startIndex, endIndex).forEach((model, index) => {
     const isActive =
       currentModel &&
       model.providerID === currentModel.providerID &&
       model.modelID === currentModel.modelID;
     const label = formatCatalogModelButtonLabel(model, Boolean(isActive));
 
-    keyboard.text(label, `model:${model.providerID}:${model.modelID}`).row();
+    // Index is absolute in the (filtered) catalog so paging stays valid.
+    keyboard.text(label, formatModelPickCallback(startIndex + index)).row();
   });
 
   if (totalPages > 1) {
@@ -309,6 +398,8 @@ async function handleCatalogPage(ctx: Context, page: number): Promise<void> {
     const keyboard = buildModelCatalogKeyboard(catalogModels, normalizedPage, currentModel, filter);
     appendInlineMenuCancelButton(keyboard, "model");
 
+    setActiveModelMenuState(ctx, { choices: catalogModels, filter });
+
     await ctx.answerCallbackQuery();
     await editCatalogMessage(
       ctx,
@@ -335,7 +426,7 @@ async function openCatalogBrowser(ctx: Context): Promise<void> {
       return;
     }
 
-    setActiveModelFilter(ctx, null);
+    setActiveModelMenuState(ctx, { choices: catalogModels, filter: null });
 
     const { totalPages } = calculateModelsPaginationRange(
       catalogModels.length,
@@ -392,7 +483,10 @@ async function openFilteredCatalog(ctx: Context, filter: string): Promise<void> 
     menuKind: "model",
     text: buildModelCatalogMenuText(0, totalPages, { filter, count: matches.length }),
     keyboard,
-    metadata: { [MODEL_FILTER_METADATA_KEY]: filter },
+    metadata: {
+      [MODEL_FILTER_METADATA_KEY]: filter,
+      [MODEL_CHOICES_METADATA_KEY]: matches,
+    },
   });
 }
 
@@ -400,9 +494,11 @@ async function showFavoritesMenu(ctx: Context): Promise<void> {
   try {
     const scopeKey = getScopeKeyFromContext(ctx);
     const currentModel = fetchCurrentModel(scopeKey);
-    const { text, keyboard } = await buildFavoritesMenuView(currentModel);
+    const { text, keyboard, choices } = await buildFavoritesMenuView(currentModel);
 
     appendInlineMenuCancelButton(keyboard, "model");
+
+    setActiveModelMenuState(ctx, { choices, filter: getActiveModelFilter(ctx) });
 
     await ctx.answerCallbackQuery();
     await editCatalogMessage(ctx, text, keyboard);
@@ -467,7 +563,7 @@ export async function handleModelSelect(ctx: Context): Promise<boolean> {
     }
 
     if (callbackQuery.data === MODEL_CLEAR_FILTER_CALLBACK) {
-      setActiveModelFilter(ctx, null);
+      setActiveModelMenuState(ctx, { choices: null, filter: null });
       await openCatalogBrowser(ctx);
       return true;
     }
@@ -477,21 +573,16 @@ export async function handleModelSelect(ctx: Context): Promise<boolean> {
       return true;
     }
 
-    // Parse callback data: "model:providerID:modelID"
-    const parts = callbackQuery.data.split(":");
-    if (parts.length < 3) {
-      logger.error(`[ModelHandler] Invalid callback data format: ${callbackQuery.data}`);
+    const selectedModel = resolveSelectedModel(ctx, callbackQuery.data);
+    if (!selectedModel) {
+      logger.error(`[ModelHandler] Unresolvable model callback: ${callbackQuery.data}`);
       clearActiveInlineMenu("model_select_invalid_callback", scopeKey);
       await ctx.answerCallbackQuery({ text: t("model.change_error_callback") }).catch(() => {});
       return true;
     }
 
-    const providerID = parts[1];
-    const modelID = parts.slice(2).join(":"); // Handle model IDs that may contain ":"
-
     const modelInfo: ModelInfo = {
-      providerID,
-      modelID,
+      ...selectedModel,
       variant: "default", // Reset to default when switching models
     };
 
@@ -564,12 +655,27 @@ export async function buildModelSelectionMenu(
   currentModel?: ModelInfo,
   modelLists?: ModelSelectionLists,
 ): Promise<InlineKeyboard> {
-  const keyboard = new InlineKeyboard();
   const lists = modelLists ?? (await getModelSelectionLists());
-  const favorites = lists.favorites;
-  const recent = lists.recent;
+  const { keyboard } = buildModelSelectionMenuView(currentModel, lists);
 
-  const addButton = (model: FavoriteModel, prefix: string): void => {
+  return keyboard;
+}
+
+function buildModelSelectionMenuView(
+  currentModel?: ModelInfo,
+  modelLists?: ModelSelectionLists,
+  choices: CatalogModel[] = [],
+): { keyboard: InlineKeyboard; choices: CatalogModel[] } {
+  const keyboard = new InlineKeyboard();
+  const lists = modelLists;
+
+  if (!lists) {
+    return { keyboard, choices };
+  }
+
+  const modelChoices: CatalogModel[] = [...lists.favorites, ...lists.recent];
+
+  const addButton = (model: FavoriteModel, index: number, prefix: string): void => {
     const isActive =
       currentModel &&
       model.providerID === currentModel.providerID &&
@@ -579,26 +685,29 @@ export async function buildModelSelectionMenu(
     const label = `${prefix} ${model.providerID}/${model.modelID}`;
     const labelWithCheck = isActive ? `✅ ${label}` : label;
 
-    keyboard.text(labelWithCheck, `model:${model.providerID}:${model.modelID}`).row();
+    keyboard.text(labelWithCheck, formatModelPickCallback(index)).row();
   };
 
-  favorites.forEach((model) => addButton(model, "⭐"));
-  recent.forEach((model) => addButton(model, "🕘"));
+  lists.favorites.forEach((model, index) => addButton(model, index, "⭐"));
+  lists.recent.forEach((model, index) =>
+    addButton(model, lists.favorites.length + index, "🕘"),
+  );
 
   keyboard.row().text(t("model.button.all_models"), MODEL_BROWSE_CALLBACK);
 
-  return keyboard;
+  return { keyboard, choices: modelChoices };
 }
 
 async function buildFavoritesMenuView(
   currentModel?: ModelInfo,
-): Promise<{ text: string; keyboard: InlineKeyboard }> {
+): Promise<{ text: string; keyboard: InlineKeyboard; choices: CatalogModel[] }> {
   const modelLists = await getModelSelectionLists();
-  const keyboard = await buildModelSelectionMenu(currentModel, modelLists);
+  const { keyboard, choices } = buildModelSelectionMenuView(currentModel, modelLists);
 
   return {
     text: buildModelSelectionMenuText(modelLists),
     keyboard,
+    choices,
   };
 }
 
@@ -621,12 +730,13 @@ export async function showModelSelectionMenu(
 
     const scopeKey = getScopeKeyFromContext(ctx);
     const currentModel = fetchCurrentModel(scopeKey);
-    const { text, keyboard } = await buildFavoritesMenuView(currentModel);
+    const { text, keyboard, choices } = await buildFavoritesMenuView(currentModel);
 
     await replyWithInlineMenu(ctx, {
       menuKind: "model",
       text,
       keyboard,
+      metadata: { [MODEL_CHOICES_METADATA_KEY]: choices },
     });
   } catch (err) {
     logger.error("[ModelHandler] Error showing model menu:", err);

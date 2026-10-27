@@ -52,6 +52,7 @@ vi.mock("../../../src/utils/logger.js", () => ({
 }));
 
 const { showModelSelectionMenu } = await import("../../../src/bot/handlers/model.js");
+const { interactionManager } = await import("../../../src/interaction/manager.js");
 
 const providersResponse = {
   providers: [
@@ -60,6 +61,9 @@ const providersResponse = {
     { id: "ollama", models: { "qwen3.6:latest": {}, "superqwen-ablit:latest": {} } },
   ],
 };
+
+const longOllamaModelId =
+  "hf.co/hauhaucs/qwen3.6-35b-a3b-uncensored-hauhaucs-aggressive:latest";
 
 function createContext(): Context {
   mocked.replyMock.mockResolvedValue({ message_id: 42 });
@@ -113,8 +117,36 @@ describe("showModelSelectionMenu with a filter", () => {
       "model.button.clear_filter",
       "inline.button.cancel",
     ]);
-    expect(getButtonData(keyboard)).toContain("model:ollama:qwen3.6:latest");
-    expect(getButtonData(keyboard)).toContain("model:clear-filter");
+    // Index-based callback data (Telegram's 64-byte limit).
+    expect(getButtonData(keyboard)).toEqual([
+      "model:pick:0",
+      "model:pick:1",
+      "model:favorites",
+      "model:clear-filter",
+      "inline:cancel:model",
+    ]);
+  });
+
+  it("keeps every callback_data within Telegram's 64-byte limit", async () => {
+    mocked.providersMock.mockResolvedValue({
+      data: {
+        providers: [{ id: "ollama", models: { [longOllamaModelId]: {} } }],
+      },
+      error: undefined,
+    });
+
+    await showModelSelectionMenu(createContext(), "ollama");
+
+    const { keyboard } = getMenuReply();
+    const data = getButtonData(keyboard);
+    expect(data.length).toBeGreaterThan(0);
+
+    for (const callbackData of data) {
+      expect(Buffer.byteLength(callbackData, "utf8")).toBeLessThanOrEqual(64);
+    }
+
+    // The long id still renders (truncated) as the label.
+    expect(getButtonLabels(keyboard)[0]?.endsWith("...")).toBe(true);
   });
 
   it("matches case-insensitively across provider and model ids", async () => {
@@ -143,5 +175,46 @@ describe("showModelSelectionMenu with a filter", () => {
     const message = mocked.replyMock.mock.calls[0]?.[0] as string;
     expect(message).toContain("model.filter.no_match");
     expect(message).toContain("opencode, google, ollama");
+  });
+});
+
+describe("resolveSelectedModel", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("resolves an index-based pick from the active menu choices", async () => {
+    const { replyWithInlineMenu } = await import("../../../src/bot/handlers/inline-menu.js");
+    const ctx = createContext();
+
+    await replyWithInlineMenu(ctx, {
+      menuKind: "model",
+      text: "menu",
+      keyboard: new (await import("grammy")).InlineKeyboard(),
+      metadata: {
+        modelChoices: [{ providerID: "ollama", modelID: longOllamaModelId }],
+      },
+    });
+
+    const { resolveSelectedModel } = await import("../../../src/bot/handlers/model.js");
+    expect(resolveSelectedModel(ctx, "model:pick:0")).toEqual({
+      providerID: "ollama",
+      modelID: longOllamaModelId,
+    });
+    expect(resolveSelectedModel(ctx, "model:pick:5")).toBeNull();
+    expect(resolveSelectedModel(ctx, "model:pick:abc")).toBeNull();
+  });
+
+  it("still resolves the legacy provider:model callback", async () => {
+    const { resolveSelectedModel } = await import("../../../src/bot/handlers/model.js");
+    const ctx = createContext();
+
+    interactionManager.clear("test");
+
+    expect(resolveSelectedModel(ctx, "model:ollama:qwen3.6:latest")).toEqual({
+      providerID: "ollama",
+      modelID: "qwen3.6:latest",
+    });
+    expect(resolveSelectedModel(ctx, "model:browse")).toBeNull();
   });
 });
