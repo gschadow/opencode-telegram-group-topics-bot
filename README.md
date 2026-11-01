@@ -143,6 +143,7 @@ If that works, your group workspace is ready.
 | `/status`         | Server health, current project, session, and model info |
 | `/new`            | Create a new session topic                              |
 | `/abort`          | Abort the current task                                  |
+| `/resume`         | Continue a turn that was interrupted (or aborted)       |
 | `/sessions`       | Browse and switch between recent sessions               |
 | `/projects`       | Switch between OpenCode projects                        |
 | `/tts`            | Toggle audio replies globally                           |
@@ -292,8 +293,31 @@ npm run dev
 | `npm run format`                | Run Prettier            |
 | `npm test`                      | Run tests               |
 | `npm run test:coverage`         | Run tests with coverage |
+| `scripts/restart-bot-safely.sh` | Restart the bot only after all sessions are idle        |
 
 No watcher is used because the bot maintains persistent SSE and polling connections.
+
+#### Restarting without cutting active turns
+
+`systemctl --user restart opencode-telegram.service` restarts the bot while
+sessions are still working. The turns keep running on the OpenCode server, but
+the bot loses its event subscriptions and in-memory stream state, so the live
+stream of a running turn is cut and its final answer can be delivered without
+the preceding messages.
+
+`scripts/restart-bot-safely.sh` queries `/api/session/active` and waits until no
+session has a turn in flight before restarting (default timeout 1 h):
+
+```bash
+scripts/restart-bot-safely.sh                 # wait for idle, then restart
+scripts/restart-bot-safely.sh --timeout 600   # give up waiting after 10 min
+scripts/restart-bot-safely.sh --force         # restart now, even if busy
+scripts/restart-bot-safely.sh --dry-run       # show what would happen
+```
+
+A **server** restart is different: the server sweeps orphaned execution claims on
+boot and resumes those turns automatically with a synthetic "continue" message
+(up to 10 attempts per turn), so server restarts do not lose work.
 
 ## Troubleshooting
 

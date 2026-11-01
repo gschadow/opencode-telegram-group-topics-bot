@@ -4,6 +4,7 @@ export const BOT_COMMAND = {
   STATUS: "status",
   NEW: "new",
   ABORT: "abort",
+  RESUME: "resume",
   CANCEL: "cancel",
   SESSIONS: "sessions",
   LAST: "last",
