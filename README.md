@@ -260,7 +260,33 @@ To add favorites, open the OpenCode TUI and press `Cmd+F` / `Ctrl+F` on a model.
 - Interactive permission and question handling
 - Voice/audio transcription support
 - File attachments for images, PDFs, and text files
+- Tables that fit the screen stay inline as monospace; wide tables are rendered as images
 - Strict single-user access control
+
+## Tables in Telegram
+
+The Bot API has no table support at all -- `parse_mode=HTML` rejects `<table>` with
+`Unsupported start tag "table"` -- and a `<pre>` block does **not** scroll horizontally in
+the official clients, it re-wraps long lines and destroys the grid. The bot therefore:
+
+1. wraps the table to the monospace width of a phone (`TABLE_FIT_WIDTH`, default 44) and
+   sends it as a `<pre>` block when it fits, choosing the column widths that minimise the
+   rendered area;
+2. otherwise renders the table to PNG with headless Chrome, using the same
+   minimum-surface-area search over candidate widths, and sends it as a photo. The text
+   stream keeps a `📊 Table N — rendered as an image below` placeholder line.
+
+If no Chrome binary is available the table falls back to the wrapped monospace version, so
+content is never lost.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TABLE_FIT_WIDTH` | `44` | Character budget for an inline monospace table |
+| `TABLE_IMAGE_ENABLED` | `true` | Render wide tables as images |
+| `TABLE_IMAGE_CHROME` | autodetect | Chrome/Chromium binary |
+| `TABLE_IMAGE_MIN_WIDTH` / `TABLE_IMAGE_MAX_WIDTH` | `320` / `1100` | Candidate render widths (CSS px) |
+| `TABLE_IMAGE_MAX_HEIGHT` | `7000` | Taller renders fall back to text |
+| `TABLE_IMAGE_TIMEOUT_MS` | `20000` | Chrome timeout per table |
 
 ## Security
 

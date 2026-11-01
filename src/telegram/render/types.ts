@@ -18,6 +18,12 @@ export interface TelegramRenderedBlock {
   source: "entities" | "plain";
 }
 
+export interface TableImageRequest {
+  /** 1-based position among the images of this message. */
+  index: number;
+  rows: string[][];
+}
+
 export type TelegramBlock =
   | { type: "paragraph"; inlines: InlineNode[] }
   | { type: "heading"; level: number; inlines: InlineNode[] }

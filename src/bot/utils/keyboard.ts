@@ -4,22 +4,11 @@ import { formatModelForButton } from "../../model/types.js";
 import type { ModelInfo } from "../../model/types.js";
 import type { ContextInfo } from "../../keyboard/types.js";
 import { t } from "../../i18n/index.js";
+import { formatTokenCount } from "./format.js";
 
 interface MainKeyboardOptions {
   contextFirst?: boolean;
   contextLabel?: string;
-}
-
-/**
- * Format token count for display (e.g., 150000 -> "150K", 1500000 -> "1.5M")
- */
-function formatTokenCount(count: number): string {
-  if (count >= 1000000) {
-    return `${(count / 1000000).toFixed(1)}M`;
-  } else if (count >= 1000) {
-    return `${Math.round(count / 1000)}K`;
-  }
-  return count.toString();
 }
 
 /**

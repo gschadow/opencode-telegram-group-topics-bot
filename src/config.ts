@@ -158,6 +158,19 @@ export const config = {
     promptCoalesceMs: getOptionalPositiveIntEnvVar("PROMPT_COALESCE_MS", 1000),
     promptCoalesceMinLength: getOptionalPositiveIntEnvVar("PROMPT_COALESCE_MIN_LENGTH", 3500),
   },
+  tables: {
+    /** Character budget for an inline monospace table (Telegram `<pre>` does not scroll). */
+    fitWidth: getOptionalPositiveIntEnvVar("TABLE_FIT_WIDTH", 44),
+    /** Render tables that do not fit inline as images (headless Chrome). */
+    imageEnabled: getOptionalBooleanEnvVar("TABLE_IMAGE_ENABLED", true),
+    /** Chrome/Chromium binary for table images; autodetected when empty. */
+    imageChrome: getEnvVar("TABLE_IMAGE_CHROME", false),
+    imageMinWidthCss: getOptionalPositiveIntEnvVar("TABLE_IMAGE_MIN_WIDTH", 320),
+    imageMaxWidthCss: getOptionalPositiveIntEnvVar("TABLE_IMAGE_MAX_WIDTH", 1100),
+    imageTimeoutMs: getOptionalPositiveIntEnvVar("TABLE_IMAGE_TIMEOUT_MS", 20000),
+    /** Taller renders are split into several images; taller than this falls back to text. */
+    imageMaxHeightCss: getOptionalPositiveIntEnvVar("TABLE_IMAGE_MAX_HEIGHT", 7000),
+  },
   files: {
     maxFileSizeKb: parseInt(getEnvVar("CODE_FILE_MAX_SIZE_KB", false) || "100", 10),
   },

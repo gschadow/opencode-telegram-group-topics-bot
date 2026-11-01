@@ -1,5 +1,6 @@
 import type { MessageEntity } from "grammy/types";
 import { renderInlineNodesValidated } from "./inline-renderer.js";
+import { DEFAULT_TABLE_FIT_WIDTH, layoutTable } from "./table-layout.js";
 import type { BlockRenderMode, InlineNode, TelegramBlock, TelegramRenderedBlock } from "./types.js";
 import { validateTelegramEntities } from "./validator.js";
 
@@ -394,25 +395,19 @@ function buildListLineSpecs(ordered: boolean, items: InlineNode[][]): LineSpec[]
   });
 }
 
-function buildAlignedTableText(rows: string[][]): string {
-  const columnCount = Math.max(...rows.map((row) => row.length));
-  const normalizedRows = rows.map((row) =>
-    Array.from({ length: columnCount }, (_, index) => row[index] ?? ""),
-  );
-  const columnWidths = Array.from({ length: columnCount }, (_, index) =>
-    Math.max(...normalizedRows.map((row) => row[index].length)),
-  );
-  const formatRow = (row: string[]): string =>
-    row.map((cell, index) => cell.padEnd(columnWidths[index], " ")).join(" | ");
-  const divider = columnWidths.map((width) => "-".repeat(width)).join("-|-");
-  const formattedRows = normalizedRows.map(formatRow);
-  if (formattedRows.length <= 1) return formattedRows.join("\n");
-  return [formattedRows[0], divider, ...formattedRows.slice(1)].join("\n");
+/**
+ * Telegrams `<pre>` blocks do not scroll horizontally -- clients re-wrap long
+ * lines and destroy the grid -- so the table is wrapped to the available
+ * character width instead. `table-layout` picks the width/height compromise.
+ */
+function buildAlignedTableText(rows: string[][], maxWidth: number): string {
+  return layoutTable(rows, { maxWidth }).lines.join("\n");
 }
 
 export function renderTelegramBlock(
   block: TelegramBlock,
   mode: BlockRenderMode = "full",
+  options: { tableMaxWidth?: number } = {},
 ): TelegramRenderedBlock {
   switch (block.type) {
     case "paragraph":
@@ -493,7 +488,7 @@ export function renderTelegramBlock(
         return createRenderedBlock(block.type, mode, block.text, block.text);
       return renderPreformattedBlock(block.type, mode, block.text, block.language);
     case "table": {
-      const text = buildAlignedTableText(block.rows);
+      const text = buildAlignedTableText(block.rows, options.tableMaxWidth ?? DEFAULT_TABLE_FIT_WIDTH);
       if (mode === "plain" || mode === "line-by-line")
         return createRenderedBlock(block.type, mode, text, text);
       return renderPreformattedBlock(block.type, mode, text);

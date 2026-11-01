@@ -12,6 +12,28 @@ import { pinnedMessageManager } from "../../pinned/manager.js";
 import { logger } from "../../utils/logger.js";
 import { t } from "../../i18n/index.js";
 import { getScopeFromContext, getScopeKeyFromContext, getThreadSendOptions } from "../scope.js";
+import { formatCost, formatTokenCount, formatTokenTotal } from "../utils/format.js";
+
+interface SessionUsage {
+  cost?: number;
+  tokens?: { input?: number; output?: number };
+  metadata?: { budget?: { maxCost?: number } };
+}
+
+/**
+ * Budget line: the spent amount, plus the session limit when one is configured.
+ */
+function formatCostLine(usage: SessionUsage | undefined): string | null {
+  if (usage?.cost === undefined) {
+    return null;
+  }
+
+  const maxCost = usage.metadata?.budget?.maxCost;
+  const cost =
+    typeof maxCost === "number" ? `${formatCost(usage.cost)} / ${formatCost(maxCost)}` : formatCost(usage.cost);
+
+  return t("status.line.cost", { cost });
+}
 
 export async function statusCommand(ctx: CommandContext<Context>) {
   try {
@@ -59,6 +81,18 @@ export async function statusCommand(ctx: CommandContext<Context>) {
 
       await ctx.reply(dmMessage);
       return;
+    }
+
+    // Initialize pinned/keyboard state first: the message below reports the
+    // context window, which is only known once the model limit is resolved.
+    if (ctx.chat) {
+      if (usePinned && !pinnedMessageManager.isInitialized(scopeKey)) {
+        pinnedMessageManager.initialize(ctx.api, ctx.chat.id, scopeKey, scope?.threadId ?? null);
+      }
+      if (usePinned && pinnedMessageManager.getContextLimit(scopeKey) === 0) {
+        await pinnedMessageManager.refreshContextLimit(scopeKey);
+      }
+      keyboardManager.initialize(ctx.api, ctx.chat.id, scopeKey);
     }
 
     let message = `${t("status.header_running")}\n\n`;
@@ -117,32 +151,36 @@ export async function statusCommand(ctx: CommandContext<Context>) {
           sessionID: currentSession.id,
           directory: currentSession.directory,
         });
-        const info = sessionInfo as
-          | { cost?: number; tokens?: { input?: number; output?: number } }
-          | undefined;
-        if (info?.cost !== undefined) {
-          message += `${t("status.line.cost", { cost: info.cost.toFixed(2) })}\n`;
+        const info = sessionInfo as SessionUsage | undefined;
+        const costLine = formatCostLine(info);
+        if (costLine) {
+          message += `${costLine}\n`;
           message += `${t("status.line.tokens", {
-            tokens: `${info.tokens?.input ?? 0}/${info.tokens?.output ?? 0}`,
+            input: formatTokenTotal(info?.tokens?.input ?? 0),
+            output: formatTokenTotal(info?.tokens?.output ?? 0),
           })}\n`;
         }
       } catch (error) {
         logger.debug("[Bot] Failed to fetch session cost:", error);
+      }
+
+      // Context window usage: how full the conversation is right now.
+      const usageContext = usePinned
+        ? pinnedMessageManager.getContextInfo(scopeKey)
+        : keyboardManager.getContextInfo(scopeKey);
+      if (usageContext) {
+        const percent = Math.round((usageContext.tokensUsed / usageContext.tokensLimit) * 100);
+        message += `${t("status.line.context", {
+          used: formatTokenCount(usageContext.tokensUsed),
+          limit: formatTokenCount(usageContext.tokensLimit),
+          percent,
+        })}\n`;
       }
     } else {
       message += `\n${t("status.session_not_selected")}\n`;
       message += t("status.session_hint");
     }
 
-    if (ctx.chat) {
-      if (usePinned && !pinnedMessageManager.isInitialized(scopeKey)) {
-        pinnedMessageManager.initialize(ctx.api, ctx.chat.id, scopeKey, scope?.threadId ?? null);
-      }
-      if (usePinned && pinnedMessageManager.getContextLimit(scopeKey) === 0) {
-        await pinnedMessageManager.refreshContextLimit(scopeKey);
-      }
-      keyboardManager.initialize(ctx.api, ctx.chat.id, scopeKey);
-    }
     const contextInfo =
       (usePinned ? pinnedMessageManager.getContextInfo(scopeKey) : null) ??
       keyboardManager.getContextInfo(scopeKey);

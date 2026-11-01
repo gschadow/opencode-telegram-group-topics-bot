@@ -163,6 +163,21 @@ Important:
 - Keep important operational events under `info`.
 - Default level is `info`.
 
+## Build & restart
+
+This repo is part of `~/opencode-dev`; the canonical rules live in
+`~/opencode-dev/AGENTS.md` → "Build & restart — canonical". For this bot:
+
+```bash
+cd ~/opencode-dev/opencode-telegram-group-topics-bot
+npm run build && scripts/restart-bot-safely.sh
+```
+
+`scripts/restart-bot-safely.sh` waits until no OpenCode session has a turn in
+flight before restarting, so live streams (thinking/tool/partial answer) are not
+cut. Do **not** use bare `systemctl --user restart opencode-telegram.service` for
+a routine deploy, and do not schedule ad-hoc `systemd-run --on-active` restarts.
+
 ## Testing
 
 ### What to test

@@ -23,9 +23,11 @@ function createVoiceContext(): {
   ctx: Context;
   replyMock: ReturnType<typeof vi.fn>;
   editMessageTextMock: ReturnType<typeof vi.fn>;
+  sendMessageMock: ReturnType<typeof vi.fn>;
 } {
   const replyMock = vi.fn().mockResolvedValue({ message_id: 101 });
   const editMessageTextMock = vi.fn().mockResolvedValue(true);
+  const sendMessageMock = vi.fn().mockResolvedValue({ message_id: 102 });
 
   const ctx = {
     chat: { id: 777 },
@@ -37,10 +39,11 @@ function createVoiceContext(): {
     reply: replyMock,
     api: {
       editMessageText: editMessageTextMock,
+      sendMessage: sendMessageMock,
     },
   } as unknown as Context;
 
-  return { ctx, replyMock, editMessageTextMock };
+  return { ctx, replyMock, editMessageTextMock, sendMessageMock };
 }
 
 function createVoiceDeps(overrides: Partial<VoiceMessageDeps> = {}): {
@@ -142,6 +145,49 @@ describe("bot/handlers/voice", () => {
     expect(logger.debug).toHaveBeenCalledWith(
       "[Voice] Added STT note to LLM prompt: [Note: Infer the intended meaning from context.]",
     );
+  });
+
+  it("shows a short transcription inline without extra messages", async () => {
+    const { handleVoiceMessage } = await loadVoiceModule();
+    const { ctx, editMessageTextMock, sendMessageMock } = createVoiceContext();
+    const { deps } = createVoiceDeps();
+
+    await handleVoiceMessage(ctx, deps);
+
+    expect(editMessageTextMock).toHaveBeenCalledWith(
+      777,
+      101,
+      t("stt.recognized", { text: "run tests" }),
+    );
+    expect(sendMessageMock).not.toHaveBeenCalled();
+  });
+
+  it("splits a long transcription across messages instead of dropping it", async () => {
+    const longText = Array.from(
+      { length: 400 },
+      (_, index) => `Line ${index}: transcribed words here.`,
+    ).join("\n");
+    const { handleVoiceMessage } = await loadVoiceModule();
+    const { ctx, editMessageTextMock, sendMessageMock } = createVoiceContext();
+    const { deps, processPromptMock } = createVoiceDeps({
+      transcribeAudio: vi.fn().mockResolvedValue({ text: longText }),
+    });
+
+    await handleVoiceMessage(ctx, deps);
+
+    const prefix = t("stt.recognized", { text: "" });
+    const firstMessage = editMessageTextMock.mock.calls[0]?.[2] as string;
+    expect(firstMessage.startsWith(prefix)).toBe(true);
+    expect(firstMessage.length).toBeLessThanOrEqual(4096);
+
+    const continuation = sendMessageMock.mock.calls.map((call) => call[1] as string);
+    expect(continuation.length).toBeGreaterThan(0);
+    for (const chunk of continuation) {
+      expect(chunk.length).toBeLessThanOrEqual(4096);
+    }
+
+    expect(firstMessage.slice(prefix.length) + continuation.join("")).toBe(longText);
+    expect(processPromptMock).toHaveBeenCalledWith(ctx, longText, deps);
   });
 
   it.each(["", "false", "0", "   "])(

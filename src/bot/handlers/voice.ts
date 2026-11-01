@@ -11,6 +11,53 @@ import {
 import type { FilePartInput } from "../../opencode/v1-types.js";
 import { logger } from "../../utils/logger.js";
 import { t } from "../../i18n/index.js";
+import { createPlainRenderedParts } from "../utils/assistant-rendering.js";
+import { getScopeFromContext, getThreadSendOptions } from "../scope.js";
+
+const TELEGRAM_MESSAGE_LIMIT = 4096;
+
+/**
+ * Splits a transcription into Telegram-sized chunks. The first chunk carries
+ * the "recognized" prefix; the remaining chunks are sent as follow-up messages.
+ */
+function splitRecognizedText(recognizedText: string, prefixLength: number): string[] {
+  const maxLength = Math.max(1, TELEGRAM_MESSAGE_LIMIT - prefixLength);
+  return createPlainRenderedParts(recognizedText, maxLength).map((part) => part.text);
+}
+
+/**
+ * Shows the full recognized text in the chat.
+ *
+ * Short transcriptions replace the status message as before. Long ones (e.g. a
+ * one-hour voice message) exceed Telegram's 4096-character message limit, which
+ * used to make the edit fail silently and hide the transcription entirely; they
+ * are split across consecutive messages in the same topic instead.
+ */
+async function showRecognizedText(
+  ctx: Context,
+  statusMessageId: number,
+  recognizedText: string,
+): Promise<void> {
+  const prefix = t("stt.recognized", { text: "" });
+  const chunks = splitRecognizedText(recognizedText, prefix.length);
+  const [firstChunk, ...remainingChunks] = chunks;
+
+  await ctx.api.editMessageText(ctx.chat!.id, statusMessageId, `${prefix}${firstChunk}`);
+
+  if (remainingChunks.length === 0) {
+    return;
+  }
+
+  logger.info("[Voice] Long transcription split into multiple messages", {
+    chunks: chunks.length,
+    characters: recognizedText.length,
+  });
+
+  const sendOptions = getThreadSendOptions(getScopeFromContext(ctx)?.threadId ?? null);
+  for (const chunk of remainingChunks) {
+    await ctx.api.sendMessage(ctx.chat!.id, chunk, sendOptions);
+  }
+}
 
 export interface VoiceMessageDeps extends ProcessPromptDeps {
   isSttConfigured?: () => boolean;
@@ -123,17 +170,13 @@ export async function handleVoiceMessage(ctx: Context, deps: VoiceMessageDeps): 
         return;
       }
 
-      // Show the recognized text by editing the status message.
-      // IMPORTANT: even if this edit fails (e.g. Telegram message length limits),
-      // we still send the recognized text to OpenCode as a prompt.
+      // Show the full recognized text. Telegram rejects single messages over
+      // 4096 characters, which used to drop long transcriptions silently, so
+      // long text is split across multiple messages.
       try {
-        await ctx.api.editMessageText(
-          ctx.chat!.id,
-          statusMessage.message_id,
-          t("stt.recognized", { text: recognizedText }),
-        );
+        await showRecognizedText(ctx, statusMessage.message_id, recognizedText);
       } catch (editError) {
-        logger.warn("[Voice] Failed to edit status message with recognized text:", editError);
+        logger.warn("[Voice] Failed to show recognized text:", editError);
       }
 
       logger.info(`[Voice] Transcribed audio: ${recognizedText.length} chars`);

@@ -139,6 +139,7 @@ import { SessionOutputCoordinator } from "./session-output-coordinator.js";
 import { assistantRunState } from "./assistant-run-state.js";
 import { formatAssistantRunFooter } from "./utils/assistant-run-footer.js";
 import { renderAssistantFinalPartsSafe } from "./utils/assistant-rendering.js";
+import { sendTableImages } from "./utils/send-table-images.js";
 
 let botInstance: Bot<Context> | null = null;
 const initializedCommandChats = new Set<number>();
@@ -633,7 +634,8 @@ async function deliverAssistantCompletion(sessionId: string, messageText: string
       return;
     }
 
-    const finalParts = renderAssistantFinalPartsSafe(finalMessageText);
+    const finalRender = renderAssistantFinalPartsSafe(finalMessageText);
+    const finalParts = finalRender.parts;
     const formattedParts = formatSummaryWithRawFallback(finalMessageText);
 
     if (formattedParts.length === 1) {
@@ -643,6 +645,14 @@ async function deliverAssistantCompletion(sessionId: string, messageText: string
       });
 
       if (finalizedInPlace) {
+        await sendTableImages({
+          api: activeBot.api,
+          chatId: target.chatId,
+          threadId: target.threadId,
+          images: finalRender.images,
+          sessionId,
+        });
+
         const ttsSent = await sendTtsResponseForSession({
           api: activeBot.api,
           sessionId,
@@ -694,6 +704,15 @@ async function deliverAssistantCompletion(sessionId: string, messageText: string
         }
       }
     }
+
+    await sendTableImages({
+      api: activeBot.api,
+      chatId: target.chatId,
+      threadId: target.threadId,
+      images: finalRender.images,
+      sessionId,
+      disableNotification: true,
+    });
 
     const ttsSent = await sendTtsResponseForSession({
       api: activeBot.api,
@@ -1120,7 +1139,7 @@ async function ensureEventSubscription(directory: string): Promise<void> {
       }
 
       if (pinnedMessageManager.isInitialized(target.scopeKey)) {
-        await pinnedMessageManager.onMessageComplete(tokens, target.scopeKey);
+        await pinnedMessageManager.onMessageComplete(tokens, target.scopeKey, sessionId);
 
         if (contextLimit <= 0) {
           contextLimit = pinnedMessageManager.getContextLimit(target.scopeKey);

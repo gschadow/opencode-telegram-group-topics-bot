@@ -4,13 +4,20 @@ import * as blockRenderer from "./block-renderer.js";
 
 const BLOCK_RENDER_ORDER = ["full", "simplified", "line-by-line", "plain"] as const;
 
-export function renderTelegramBlockWithFallback(block: TelegramBlock): TelegramRenderedBlock {
+export interface BlockFallbackOptions {
+  tableMaxWidth?: number;
+}
+
+export function renderTelegramBlockWithFallback(
+  block: TelegramBlock,
+  options: BlockFallbackOptions = {},
+): TelegramRenderedBlock {
   let lastError: unknown;
   const failures: Array<{ mode: (typeof BLOCK_RENDER_ORDER)[number]; reason: string }> = [];
 
   for (const mode of BLOCK_RENDER_ORDER) {
     try {
-      const renderedBlock = blockRenderer.renderTelegramBlock(block, mode);
+      const renderedBlock = blockRenderer.renderTelegramBlock(block, mode, options);
       if (failures.length > 0) {
         logger.debug("[TelegramRender] Block fallback applied", {
           blockType: block.type,

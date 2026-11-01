@@ -6,6 +6,8 @@ const mocked = vi.hoisted(() => ({
   healthMock: vi.fn(),
   projectListMock: vi.fn(),
   sessionListMock: vi.fn(),
+  sessionGetMock: vi.fn(),
+  sessionMessagesMock: vi.fn(),
   getCurrentSessionMock: vi.fn(),
   getCurrentProjectMock: vi.fn(),
   isTtsEnabledMock: vi.fn(),
@@ -26,6 +28,7 @@ const mocked = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../src/opencode/client.js", () => ({
+  fetchServerInfo: mocked.healthMock,
   opencodeClient: {
     global: {
       health: mocked.healthMock,
@@ -35,6 +38,8 @@ vi.mock("../../../src/opencode/client.js", () => ({
     },
     session: {
       list: mocked.sessionListMock,
+      get: mocked.sessionGetMock,
+      messages: mocked.sessionMessagesMock,
     },
   },
 }));
@@ -88,6 +93,8 @@ describe("bot/commands/status", () => {
     mocked.healthMock.mockReset();
     mocked.projectListMock.mockReset();
     mocked.sessionListMock.mockReset();
+    mocked.sessionGetMock.mockReset();
+    mocked.sessionMessagesMock.mockReset();
     mocked.getCurrentSessionMock.mockReset();
     mocked.getCurrentProjectMock.mockReset();
     mocked.isTtsEnabledMock.mockReset();
@@ -109,6 +116,16 @@ describe("bot/commands/status", () => {
     mocked.healthMock.mockResolvedValue({ data: { healthy: true, version: "1.0.0" }, error: null });
     mocked.projectListMock.mockResolvedValue({ data: [{ id: "p1" }], error: null });
     mocked.sessionListMock.mockResolvedValue({ data: [{ id: "s1" }], error: null });
+    mocked.sessionGetMock.mockResolvedValue({
+      data: {
+        id: "s1",
+        cost: 0.0433,
+        tokens: { input: 157765, output: 8265 },
+        metadata: { budget: { maxCost: 2.5 } },
+      },
+      error: null,
+    });
+    mocked.sessionMessagesMock.mockResolvedValue({ data: [], error: null });
     mocked.getCurrentSessionMock.mockReturnValue({ id: "s1", title: "S", directory: "/repo" });
     mocked.getCurrentProjectMock.mockReturnValue({ id: "p1", worktree: "/repo", name: "Repo" });
     mocked.isTtsEnabledMock.mockReturnValue(true);
@@ -134,10 +151,20 @@ describe("bot/commands/status", () => {
       reply: replyMock,
     } as unknown as Context;
 
+    mocked.pinnedGetContextInfoMock.mockReturnValue({
+      tokensUsed: 74887,
+      tokensLimit: 200000,
+    });
+
     await statusCommand(ctx as never);
 
     expect(replyMock).toHaveBeenCalledTimes(1);
     expect(replyMock.mock.calls[0]?.[1]).toMatchObject({ message_thread_id: 55 });
+
+    const message = replyMock.mock.calls[0]?.[0] as string;
+    expect(message).toContain("Tokens: 157,765 input / 8,265 output");
+    expect(message).toContain("Cost: $0.043 / $2.5");
+    expect(message).toContain("Context: 75K / 200K (37%)");
   });
 
   it("shows DM global overview via direct reply", async () => {

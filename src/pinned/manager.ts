@@ -16,6 +16,7 @@ import { t } from "../i18n/index.js";
 import { getThreadIdFromScopeKey, getThreadSendOptions } from "../bot/scope.js";
 import { contextStateManager } from "../context/manager.js";
 import { getTelegramRetryAfterMs } from "../bot/utils/send-with-markdown-fallback.js";
+import { formatCost, formatTokenCount } from "../bot/utils/format.js";
 
 interface ScopeContext {
   api: Api | null;
@@ -266,16 +267,37 @@ class PinnedMessageManager {
     });
   }
 
-  async onMessageComplete(tokens: TokensInfo, scopeKey: string = "global"): Promise<void> {
-    if (this.getContextLimit(scopeKey) === 0) {
-      await this.fetchContextLimit(scopeKey);
+  async onMessageComplete(
+    tokens: TokensInfo,
+    scopeKey: string = "global",
+    sessionId?: string,
+  ): Promise<void> {
+    const context = this.getContext(scopeKey);
+
+    // The panel reports on the conversation that is actually running. A scope
+    // can still be bound to an older session (session picker, second client,
+    // stale settings), and then the panel froze on that session's numbers.
+    if (sessionId && context.state.sessionId !== sessionId) {
+      context.state.sessionId = sessionId;
+      context.state.assistantCost = 0;
+      context.state.changedFiles = [];
+      await this.fetchContextLimit(scopeKey, sessionId);
     }
 
-    const context = this.getContext(scopeKey);
+    if (this.getContextLimit(scopeKey) === 0) {
+      await this.fetchContextLimit(scopeKey, sessionId);
+    }
+
     context.state.tokensUsed = tokens.input + tokens.cacheRead;
     context.state.assistantCost += tokens.cost;
     await this.refreshSessionTitle(scopeKey);
     this.syncSharedContext(scopeKey);
+
+    // Refresh the pinned panel once the assistant message has settled. The
+    // streaming redesign moved the refresh to final delivery only, so the panel
+    // kept the numbers of the turn that created it whenever final delivery was
+    // skipped (resumed sessions, restarted bot, refusals).
+    this.scheduleDebouncedUpdate(scopeKey, 1200);
   }
 
   getContextInfo(scopeKey: string = "global"): { tokensUsed: number; tokensLimit: number } | null {
@@ -495,11 +517,15 @@ class PinnedMessageManager {
     return ".../" + segments.slice(-3).join("/");
   }
 
-  private async fetchContextLimit(scopeKey: string): Promise<void> {
+  private async fetchContextLimit(scopeKey: string, sessionId?: string): Promise<void> {
     const context = this.getContext(scopeKey);
     try {
       const session = getCurrentSession(scopeKey);
-      const model = session ? await readSessionModel(session.id, session.directory) : null;
+      const boundSessionId = sessionId ?? session?.id;
+      const directory = getCurrentProject(scopeKey)?.worktree ?? session?.directory;
+      const model = boundSessionId
+        ? await readSessionModel(boundSessionId, directory)
+        : null;
 
       context.sessionModelLabel =
         model?.providerID && model.modelID ? `${model.providerID}/${model.modelID}` : null;
@@ -543,29 +569,6 @@ class PinnedMessageManager {
     }
   }
 
-  private formatTokenCount(count: number): string {
-    if (count >= 1000000) {
-      return `${(count / 1000000).toFixed(1)}M`;
-    }
-
-    if (count >= 1000) {
-      return `${Math.round(count / 1000)}K`;
-    }
-
-    return count.toString();
-  }
-
-  private formatCost(cost: number): string {
-    if (cost <= 0) {
-      return "$0.00";
-    }
-
-    const decimals = cost >= 1 ? 2 : cost >= 0.01 ? 3 : cost >= 0.001 ? 4 : 5;
-    const normalized = cost.toFixed(decimals).replace(/(\.\d*?[1-9])0+$/u, "$1");
-
-    return `$${normalized.replace(/\.0+$/u, "")}`;
-  }
-
   private formatMessage(scopeKey: string): string {
     const context = this.getContext(scopeKey);
     const state = context.state;
@@ -581,15 +584,15 @@ class PinnedMessageManager {
       t("pinned.line.project", { project: projectDisplayName }),
       t("pinned.line.model", { model: modelName }),
       t("pinned.line.context", {
-        used: this.formatTokenCount(state.tokensUsed),
-        limit: this.formatTokenCount(state.tokensLimit),
+        used: formatTokenCount(state.tokensUsed),
+        limit: formatTokenCount(state.tokensLimit),
         percent: percentage,
       }),
       t("pinned.line.cost", {
         cost:
           state.costLimit !== undefined
-            ? `${this.formatCost(state.assistantCost)} / ${this.formatCost(state.costLimit)}`
-            : this.formatCost(state.assistantCost),
+            ? `${formatCost(state.assistantCost)} / ${formatCost(state.costLimit)}`
+            : formatCost(state.assistantCost),
       }),
     ];
 
