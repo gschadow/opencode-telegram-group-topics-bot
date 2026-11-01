@@ -56,7 +56,7 @@ describe("telegram/render/table-layout", () => {
     const roomy = layoutTable(eightColumns, { maxWidth: 80 });
     expect(roomy.fits).toBe(true);
     expect(roomy.lines.join("\n")).toContain("Acetylsalicylic");
-    expect(DEFAULT_TABLE_FIT_WIDTH).toBe(80);
+    expect(DEFAULT_TABLE_FIT_WIDTH).toBe(88);
   });
 
   it("reports fits=false for a table that cannot be squeezed", () => {

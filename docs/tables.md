@@ -46,23 +46,22 @@ table and are not used; the accessibility argument for them does not apply.
   bold-header `a │ b │ c` text that wrapped into mush.
 
 Config (documented in README "Tables in Telegram"):
-`TABLE_FIT_WIDTH` (80), `TABLE_IMAGE_ENABLED` (true), `TABLE_IMAGE_CHROME`,
+`TABLE_FIT_WIDTH` (88), `TABLE_IMAGE_ENABLED` (true), `TABLE_IMAGE_CHROME`,
 `TABLE_IMAGE_MIN_WIDTH`/`TABLE_IMAGE_MAX_WIDTH` (320/1100),
 `TABLE_IMAGE_MAX_HEIGHT` (7000), `TABLE_IMAGE_TIMEOUT_MS` (20000).
 
 ## Open items
 
-- **Fit width 80** (2026-11-01): a phone in portrait fits roughly
-  half of that, in landscape about 80, so tables up to 80 characters stay
-  inline and the user rotates the phone instead of getting an image. Wrapping
-  is the accepted trade-off up to that point; beyond it the image wins.
+- **Fit width 88** (measured 2026-11-01 with a 82..93 character ruler in the
+  group): exactly 88 monospace characters fit on the phone in landscape, 89
+  wraps. Portrait fits roughly half, so tables up to 88 stay inline and the
+  user rotates the phone; beyond that the image wins. The ruler is the
+  authoritative measurement -- do not re-estimate by eye.
 - The web/desktop client is much wider than 80 and is not compensated for;
   the cap is a single global number because the bot cannot know the client.
 - Reference numbers for the 8-column inventory sample (4 rows): 82 columns is
-  the narrowest no-word-break layout; 97 is the natural one. Probes A (82) and
-  B (97) were sent to the group to find out what landscape really fits; if 97
-  reads fine in landscape, raising `TABLE_FIT_WIDTH` to ~100 keeps almost
-  every table inline.
+  the narrowest no-word-break layout, 97 the natural one, so the sample now
+  stays inline at the 88 cap.
 - Taller than `TABLE_IMAGE_MAX_HEIGHT` falls back to text — splitting a very
   tall table into several images is not implemented yet.
 - `tests/bot/commands/new.test.ts` has 3 failures that predate this work

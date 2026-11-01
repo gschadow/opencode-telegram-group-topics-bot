@@ -269,8 +269,8 @@ The Bot API has no table support at all -- `parse_mode=HTML` rejects `<table>` w
 `Unsupported start tag "table"` -- and a `<pre>` block does **not** scroll horizontally in
 the official clients, it re-wraps long lines and destroys the grid. The bot therefore:
 
-1. wraps the table to a monospace width a phone can show in landscape (`TABLE_FIT_WIDTH`,
-default 80) and
+1. wraps the table to the width a phone shows in landscape (`TABLE_FIT_WIDTH`,
+default 88 -- measured) and
    sends it as a `<pre>` block when it fits, choosing the column widths that minimise the
    rendered area;
 2. otherwise renders the table to PNG with headless Chrome, using the same
@@ -282,7 +282,7 @@ content is never lost.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `TABLE_FIT_WIDTH` | `80` | Character budget for an inline monospace table (landscape phone) |
+| `TABLE_FIT_WIDTH` | `88` | Character budget for an inline monospace table (measured landscape phone width) |
 | `TABLE_IMAGE_ENABLED` | `true` | Render wide tables as images |
 | `TABLE_IMAGE_CHROME` | autodetect | Chrome/Chromium binary |
 | `TABLE_IMAGE_MIN_WIDTH` / `TABLE_IMAGE_MAX_WIDTH` | `320` / `1100` | Candidate render widths (CSS px) |

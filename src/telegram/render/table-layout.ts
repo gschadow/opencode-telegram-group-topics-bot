@@ -28,12 +28,13 @@ export const MAX_TOKEN_WIDTH = 24;
 /**
  * Default character budget for a Telegram monospace line.
  *
- * A phone in portrait fits well under this, but a `<pre>` block re-wraps at the
- * screen edge instead of scrolling, so the practical choice is: keep the table
- * inside a width the user can read by rotating the phone to landscape, and only
- * fall back to an image beyond that.
+ * Measured on the phone in landscape (2026-11-01): exactly 88 monospace
+ * characters fit before the line wraps; 89 wraps. Portrait fits roughly half
+ * that, but a `<pre>` block re-wraps at the screen edge instead of scrolling,
+ * so the trade-off is: keep the table inside the landscape width and the user
+ * rotates the phone, and only fall back to an image beyond that.
  */
-export const DEFAULT_TABLE_FIT_WIDTH = 80;
+export const DEFAULT_TABLE_FIT_WIDTH = 88;
 
 export interface TableLayoutOptions {
   /** Maximum line width in character cells. */
