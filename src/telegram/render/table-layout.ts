@@ -332,12 +332,15 @@ function renderLines(
     const separator = " " + "|" + " ";
 
     for (let line = 0; line < rowHeight; line += 1) {
+      // Trailing padding is invisible but still counts towards the width the
+      // client wraps at, so drop it.
       lines.push(
         cells
           .map((cell, column) =>
             padCell(cell[line] ?? "", widths[column], numeric[column] ? "right" : "left"),
           )
-          .join(separator),
+          .join(separator)
+          .trimEnd(),
       );
     }
 
