@@ -202,7 +202,6 @@ Installed-mode config paths:
 | `SCHEDULED_TASK_POLL_INTERVAL_SEC` | Scheduled task poll interval in seconds                                              |    No    | `30`                     |
 | `SERVICE_MESSAGES_INTERVAL_SEC`    | Service messages interval; keep `>=2` to avoid Telegram rate limits, `0` = immediate |    No    | `5`                      |
 | `HIDE_THINKING_MESSAGES`           | Hide `Thinking...` service messages                                                  |    No    | `false`                  |
-| `THINKING_MAX_CHARS`               | Visible reasoning characters; `0` = keep all (grows and rolls over messages)          |    No    | `0`                      |
 | `HIDE_TOOL_CALL_MESSAGES`          | Hide tool-call service messages                                                      |    No    | `false`                  |
 | `MESSAGE_FORMAT_MODE`              | Assistant reply formatting mode: `markdown` or `raw`                                 |    No    | `markdown`               |
 | `RESPONSE_STREAM_THROTTLE_MS`      | Delay between streamed assistant updates in ms                                       |    No    | `1000`                   |

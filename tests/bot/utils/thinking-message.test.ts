@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  THINKING_TRUNCATED_MARKER,
   buildThinkingMessage,
   hasOnlyThinkingLine,
 } from "../../../src/bot/utils/thinking-message.js";
@@ -8,13 +7,13 @@ import {
 describe("bot/utils/thinking-message", () => {
   it("builds a thinking message with updates", () => {
     expect(buildThinkingMessage("Let me think about this...", ["⏳ bash npm test", "✅ read src/app.ts"])).toBe(
-      "💭 Let me think about this...\n\n⏳ bash npm test\n\n✅ read src/app.ts",
+      "Let me think about this...\n\n⏳ bash npm test\n\n✅ read src/app.ts",
     );
   });
 
   it("deduplicates a repeated thinking line from updates", () => {
     expect(buildThinkingMessage("Let me think about this...", ["Let me think about this...", "⏳ bash npm test"])).toBe(
-      "💭 Let me think about this...\n\n⏳ bash npm test",
+      "Let me think about this...\n\n⏳ bash npm test",
     );
   });
 
@@ -23,19 +22,15 @@ describe("bot/utils/thinking-message", () => {
     expect(hasOnlyThinkingLine("Thinking...", ["⏳ bash npm test"])).toBe(false);
   });
 
-  it("keeps only the tail of very long reasoning", () => {
+  it("keeps very long reasoning intact", () => {
     const lines = Array.from({ length: 50 }, (_, index) => `reasoning line ${index}`);
-    const block = buildThinkingMessage(lines.join("\n"), [], 120);
+    const text = lines.join("\n");
+    const block = buildThinkingMessage(text, []);
 
-    expect(block.startsWith(THINKING_TRUNCATED_MARKER)).toBe(true);
-    expect(block).toContain(`reasoning line ${lines.length - 1}`);
-    expect(block).not.toContain("reasoning line 0\n");
+    expect(block).toBe(text);
   });
 
-  it("does not truncate reasoning that fits the window", () => {
-    const block = buildThinkingMessage("short reasoning", [], 120);
-
-    expect(block).toBe("💭 short reasoning");
-    expect(block).not.toContain(THINKING_TRUNCATED_MARKER);
+  it("returns plain reasoning text without decoration", () => {
+    expect(buildThinkingMessage("short reasoning", [])).toBe("short reasoning");
   });
 });

@@ -13,7 +13,7 @@ import { getScopeFromContext, getScopeKeyFromContext, getThreadSendOptions } fro
 import { showCurrentQuestion } from "../handlers/question.js";
 import { getAssistantParseMode } from "../../summary/formatter.js";
 import { sendMessageWithMarkdownFallback } from "../utils/send-with-markdown-fallback.js";
-import { convertToTelegramMarkdownV2 } from "../utils/markdown-to-telegram-v2.js";
+import { convertToTelegramHtml } from "../utils/markdown-to-telegram-html.js";
 
 const LAST_MESSAGE_MAX_LENGTH = 3500;
 
@@ -60,14 +60,14 @@ export async function lastCommand(ctx: CommandContext<Context>): Promise<void> {
     const text = formatLastMessage(lastVisibleTurn.role, lastVisibleTurn.text);
     const parseMode = getAssistantParseMode();
     if (parseMode === "MarkdownV2") {
-      const formattedText = convertToTelegramMarkdownV2(text);
+      const formattedText = convertToTelegramHtml(text);
       await sendMessageWithMarkdownFallback({
         api: ctx.api,
         chatId: ctx.chat!.id,
         text: formattedText,
         rawFallbackText: text,
         options: sendOptions,
-        parseMode: "MarkdownV2",
+        parseMode: "HTML",
       });
     } else {
       await ctx.reply(text, sendOptions);

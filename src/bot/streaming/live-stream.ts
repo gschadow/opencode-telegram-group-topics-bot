@@ -1,5 +1,4 @@
 import {
-  DEFAULT_THINKING_MAX_CHARS,
   buildThinkingMessage,
   hasOnlyThinkingLine,
 } from "../utils/thinking-message.js";
@@ -7,25 +6,33 @@ import { logger } from "../../utils/logger.js";
 import type { TelegramTextFormat } from "../utils/telegram-text.js";
 import type { TelegramRenderedPart } from "../../telegram/render/types.js";
 import { getTelegramRetryAfterMs } from "../utils/send-with-markdown-fallback.js";
-import { convertToTelegramMarkdownV2 } from "../utils/markdown-to-telegram-v2.js";
+import {
+  convertThinkingToTelegramHtml,
+  convertToTelegramHtml,
+  escapeTelegramHtml,
+} from "../utils/markdown-to-telegram-html.js";
 
-function renderAndConvertEntries(entries: StreamEntry[]): string {
-  const raw = renderEntries(entries);
-  if (!raw) return raw;
-  try {
-    return convertToTelegramMarkdownV2(raw);
-  } catch (error) {
-    logger.warn("[LiveStream] Markdown converter failed, falling back to raw", error);
-    return raw;
+function convertEntryToTelegramHtml(entry: StreamEntry): string {
+  const text = entry.text.trim();
+  if (!text) {
+    return "";
   }
+
+  if (entry.kind === "service") {
+    return entry.replaceKey === THINKING_PREFIX
+      ? convertThinkingToTelegramHtml(text)
+      : escapeTelegramHtml(text);
+  }
+
+  return convertToTelegramHtml(text);
 }
 
-function convertedLength(text: string): number {
-  try {
-    return convertToTelegramMarkdownV2(text).length;
-  } catch {
-    return text.length;
-  }
+function renderAndConvertEntries(entries: StreamEntry[]): string {
+  return entries
+    .map(convertEntryToTelegramHtml)
+    .filter((part) => part.length > 0)
+    .join("\n\n")
+    .trim();
 }
 
 const DEFAULT_THROTTLE_MS = 1000;
@@ -55,7 +62,6 @@ interface LiveStreamOptions {
   ) => Promise<void>;
   deleteText?: (sessionId: string, messageId: number) => Promise<void>;
   throttleMs?: number;
-  thinkingMaxChars?: number;
 }
 
 interface AssistantEntry {
@@ -96,16 +102,15 @@ interface SessionState {
   service: ServiceState;
 }
 
-function renderEntries(entries: StreamEntry[]): string {
-  return entries
-    .map((entry) => entry.text.trim())
-    .filter((text) => text.length > 0)
-    .join("\n\n")
-    .trim();
-}
+/** Length of a raw fragment once rendered into the Telegram HTML we send. */
+type Measure = (rawText: string) => number;
 
-function splitLongText(text: string, limit: number): [string, string] {
-  if (text.length <= limit && convertedLength(text) <= limit) {
+const measureAssistant: Measure = (rawText) => convertToTelegramHtml(rawText).length;
+const measurePlainService: Measure = (rawText) => escapeTelegramHtml(rawText).length;
+const measureThinking: Measure = (rawText) => convertThinkingToTelegramHtml(rawText).length;
+
+function splitLongText(text: string, limit: number, measure: Measure): [string, string] {
+  if (text.length <= limit && measure(text) <= limit) {
     return [text, ""];
   }
 
@@ -117,12 +122,12 @@ function splitLongText(text: string, limit: number): [string, string] {
   let prefix = text.slice(0, splitIndex).trimEnd();
   let suffix = text.slice(splitIndex).replace(/^\n+/, "").trimStart();
 
-  // MarkdownV2 escaping inflates the converted length well past the raw length.
-  // Telegram hard-rejects messages over its limit, and the flush drops content
-  // on send failure — so walk back to an earlier newline until the CONVERTED
-  // prefix actually fits, guaranteeing the rolled message is accepted.
+  // HTML escaping/tag inflation can push the converted length past the raw
+  // length. Telegram hard-rejects messages over its limit, and the flush drops
+  // content on send failure — so walk back to an earlier newline until the
+  // RENDERED prefix actually fits, guaranteeing the rolled message is accepted.
   let guard = 0;
-  while (convertedLength(prefix) > limit && guard < 128) {
+  while (measure(prefix) > limit && guard < 128) {
     const previousNewline = prefix.lastIndexOf("\n");
     if (previousNewline <= 0) {
       break;
@@ -133,14 +138,14 @@ function splitLongText(text: string, limit: number): [string, string] {
     guard++;
   }
 
-  if (convertedLength(prefix) > limit) {
+  if (measure(prefix) > limit) {
     // No newline boundary fits (long unbroken run of escaped characters).
-    // Binary-search the raw cut whose converted form stays under the limit.
+    // Binary-search the raw cut whose rendered form stays under the limit.
     let low = 0;
     let high = Math.min(limit, text.length - 1);
     while (low < high) {
       const mid = Math.ceil((low + high) / 2);
-      if (convertedLength(text.slice(0, mid)) <= limit) {
+      if (measure(text.slice(0, mid)) <= limit) {
         low = mid;
       } else {
         high = mid - 1;
@@ -179,7 +184,7 @@ function splitAssistantEntry(
   entry: AssistantEntry,
   limit: number,
 ): [AssistantEntry, AssistantEntry | null] {
-  const [prefixSourceText, suffixSourceText] = splitLongText(entry.text, limit);
+  const [prefixSourceText, suffixSourceText] = splitLongText(entry.text, limit, measureAssistant);
   if (!suffixSourceText) {
     return [entry, null];
   }
@@ -210,7 +215,12 @@ function splitServiceEntry(
   entry: ServiceEntry,
   limit: number,
 ): [ServiceEntry, ServiceEntry | null] {
-  const [prefixText, suffixText] = splitLongText(entry.text, limit);
+  const isThinking = entry.replaceKey === THINKING_PREFIX;
+  const [prefixText, suffixText] = splitLongText(
+    entry.text,
+    limit,
+    isThinking ? measureThinking : measurePlainService,
+  );
   if (!suffixText) {
     return [entry, null];
   }
@@ -275,7 +285,6 @@ export class LiveStream {
   private readonly editRenderedPart;
   private readonly deleteText;
   private readonly throttleMs: number;
-  private readonly thinkingMaxChars: number;
   private readonly states = new Map<string, SessionState>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly sessionTasks = new Map<string, Promise<void>>();
@@ -286,7 +295,6 @@ export class LiveStream {
     this.editRenderedPart = options.editRenderedPart;
     this.deleteText = options.deleteText;
     this.throttleMs = options.throttleMs ?? DEFAULT_THROTTLE_MS;
-    this.thinkingMaxChars = options.thinkingMaxChars ?? DEFAULT_THINKING_MAX_CHARS;
   }
 
   async updateAssistant(
@@ -447,11 +455,7 @@ export class LiveStream {
     // this the next thinking update would start from the beginning again and
     // duplicate the whole reasoning block.
     if (!resetAssistantState && state.messageId !== null) {
-      const renderedThinking = buildThinkingMessage(
-        state.service.thinkingText,
-        [],
-        this.thinkingMaxChars,
-      );
+      const renderedThinking = buildThinkingMessage(state.service.thinkingText, []);
       if (renderedThinking) {
         state.service.thinkingCommittedLength = renderedThinking.length;
       }
@@ -553,9 +557,7 @@ export class LiveStream {
   async finalizeCurrentMessage(
     sessionId: string,
     options: {
-      format: TelegramTextFormat;
       includeKeyboard: boolean;
-      rawFallbackText?: string;
       renderedPart?: TelegramRenderedPart;
     },
   ): Promise<boolean> {
@@ -573,7 +575,7 @@ export class LiveStream {
         return false;
       }
 
-      const text = renderEntries(latestState.entries);
+      const text = renderAndConvertEntries(latestState.entries);
       if (!text) {
         return false;
       }
@@ -597,9 +599,8 @@ export class LiveStream {
           sessionId,
           latestState.messageId,
           text,
-          options.format,
+          "html",
           options.includeKeyboard,
-          options.rawFallbackText,
         );
       }
       latestState.lastSentText = text;
@@ -663,7 +664,7 @@ export class LiveStream {
       }
 
       const remainingEntries = latestState.entries.filter((entry) => entry.kind !== "assistant");
-      const remainingText = renderEntries(remainingEntries);
+      const remainingText = renderAndConvertEntries(remainingEntries);
 
       if (!remainingText) {
         if (this.deleteText) {
@@ -674,7 +675,7 @@ export class LiveStream {
       }
 
       if (latestState.lastSentText !== remainingText) {
-        await this.editText(sessionId, latestState.messageId, remainingText, "markdown_v2", false);
+        await this.editText(sessionId, latestState.messageId, remainingText, "html", false);
         latestState.lastSentText = remainingText;
       }
 
@@ -824,11 +825,9 @@ export class LiveStream {
 
   private syncThinkingEntry(state: SessionState): void {
     const thinkingText = state.service.thinkingText?.trim() ?? "";
-    // The rendered block is a rolling tail window, so its beginning changes as
-    // the reasoning grows. Once a window is active the committed-length slice is
-    // meaningless — always render the whole (bounded) window instead.
-    const truncated = this.thinkingMaxChars > 0 && thinkingText.length > this.thinkingMaxChars;
-    const fullRendered = buildThinkingMessage(thinkingText, [], this.thinkingMaxChars);
+    // Raw reasoning text; the HTML renderer wraps it in an expandable blockquote
+    // per message, so no per-line markers are needed any more.
+    const fullRendered = buildThinkingMessage(thinkingText, []);
     const existingIndex = state.entries.findIndex(
       (entry) => entry.kind === "service" && entry.replaceKey === THINKING_PREFIX,
     );
@@ -841,16 +840,10 @@ export class LiveStream {
     }
 
     // Only render the uncommitted tail. Thinking is a growing message: the
-    // committed prefix is archived in earlier rolled messages and must not be
-    // re-sent on every update (which caused duplicated thinking blocks).
-    const committed = truncated
-      ? 0
-      : Math.min(state.service.thinkingCommittedLength, fullRendered.length);
-    const startsMidLine = !truncated && committed > 0 && fullRendered[committed - 1] !== "\n";
-    const tail = fullRendered.slice(committed).trimStart();
-    // A continuation that starts mid-line (the reasoning simply kept writing the
-    // same line) is headed with the marker so the message does not look truncated.
-    const visible = startsMidLine && tail ? `💭 ${tail}` : tail;
+    // committed prefix is archived in earlier rolled/sealed messages and must
+    // not be re-sent on every update (which caused duplicated thinking blocks).
+    const committed = Math.min(state.service.thinkingCommittedLength, fullRendered.length);
+    const visible = fullRendered.slice(committed).trimStart();
     if (!visible) {
       return;
     }
@@ -992,7 +985,7 @@ export class LiveStream {
               sessionId,
               textLen: text.length,
             });
-            const messageId = await this.sendText(sessionId, text, "markdown_v2", false);
+            const messageId = await this.sendText(sessionId, text, "html", false);
             if (messageId === null) {
               logger.debug("[LiveStream] sendText returned null (routing?)", { sessionId });
               return;
@@ -1029,7 +1022,7 @@ export class LiveStream {
             messageId: state.messageId,
             textLen: text.length,
           });
-          await this.editText(sessionId, state.messageId, text, "markdown_v2", false);
+          await this.editText(sessionId, state.messageId, text, "html", false);
           state.lastSentText = text;
         } catch (error) {
           const retryAfterMs = getTelegramRetryAfterMs(error);
@@ -1061,14 +1054,14 @@ export class LiveStream {
 
       try {
         if (state.messageId === null) {
-          const messageId = await this.sendText(sessionId, prefixText, "markdown_v2", false);
+          const messageId = await this.sendText(sessionId, prefixText, "html", false);
           if (messageId === null) {
             return;
           }
 
           state.messageId = messageId;
         } else if (state.lastSentText !== prefixText) {
-          await this.editText(sessionId, state.messageId, prefixText, "markdown_v2", false);
+          await this.editText(sessionId, state.messageId, prefixText, "html", false);
         }
       } catch (error) {
         const retryAfterMs = getTelegramRetryAfterMs(error);

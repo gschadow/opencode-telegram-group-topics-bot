@@ -20,7 +20,7 @@ describe("bot/streaming/live-stream", () => {
     expect(sendText).toHaveBeenCalledWith(
       "s1",
       "Assistant start\n\n⏳ bash npm test",
-      "markdown_v2",
+      "html",
       false,
     );
     expect(editText).not.toHaveBeenCalled();
@@ -41,8 +41,8 @@ describe("bot/streaming/live-stream", () => {
     // The thinking block must be sealed into its own message and the final
     // response must start a fresh, separate message (never appended onto the
     // thinking message).
-    expect(sendText).toHaveBeenNthCalledWith(1, "s1", "💭 Thinking", "markdown_v2", false);
-    expect(sendText).toHaveBeenNthCalledWith(2, "s1", "Assistant start", "markdown_v2", false);
+    expect(sendText).toHaveBeenNthCalledWith(1, "s1", "<blockquote expandable>Thinking</blockquote>", "html", false);
+    expect(sendText).toHaveBeenNthCalledWith(2, "s1", "Assistant start", "html", false);
     expect(editText).not.toHaveBeenCalled();
   });
 
@@ -58,8 +58,8 @@ describe("bot/streaming/live-stream", () => {
     await stream.updateAssistant("s1", "m1", "Before file\n\nAfter file");
     await vi.advanceTimersByTimeAsync(50);
 
-    expect(sendText).toHaveBeenNthCalledWith(1, "s1", "Before file", "markdown_v2", false);
-    expect(sendText).toHaveBeenNthCalledWith(2, "s1", "After file", "markdown_v2", false);
+    expect(sendText).toHaveBeenNthCalledWith(1, "s1", "Before file", "html", false);
+    expect(sendText).toHaveBeenNthCalledWith(2, "s1", "After file", "html", false);
   });
 
   it("does not replay the just-sealed assistant prefix after a file boundary", async () => {
@@ -83,15 +83,15 @@ describe("bot/streaming/live-stream", () => {
     expect(sendText).toHaveBeenNthCalledWith(
       1,
       "s1",
-      "Cycle 1: first update to the file\\.",
-      "markdown_v2",
+      "Cycle 1: first update to the file.",
+      "html",
       false,
     );
     expect(sendText).toHaveBeenNthCalledWith(
       2,
       "s1",
-      "Cycle 2: second update to the file\\.",
-      "markdown_v2",
+      "Cycle 2: second update to the file.",
+      "html",
       false,
     );
   });
@@ -110,8 +110,8 @@ describe("bot/streaming/live-stream", () => {
     await stream.updateAssistant("s1", "m1", "After question");
     await vi.advanceTimersByTimeAsync(50);
 
-    expect(sendText).toHaveBeenNthCalledWith(1, "s1", "Before question", "markdown_v2", false);
-    expect(sendText).toHaveBeenNthCalledWith(2, "s1", "After question", "markdown_v2", false);
+    expect(sendText).toHaveBeenNthCalledWith(1, "s1", "Before question", "html", false);
+    expect(sendText).toHaveBeenNthCalledWith(2, "s1", "After question", "html", false);
   });
 
   it("starts a new service stream after an assistant-only boundary break", async () => {
@@ -128,8 +128,8 @@ describe("bot/streaming/live-stream", () => {
     stream.replaceServiceByPrefix("s1", "__tool__:call-1", "⏳ bash npm test");
     await vi.advanceTimersByTimeAsync(50);
 
-    expect(sendText).toHaveBeenNthCalledWith(1, "s1", "Interim answer", "markdown_v2", false);
-    expect(sendText).toHaveBeenNthCalledWith(2, "s1", "⏳ bash npm test", "markdown_v2", false);
+    expect(sendText).toHaveBeenNthCalledWith(1, "s1", "Interim answer", "html", false);
+    expect(sendText).toHaveBeenNthCalledWith(2, "s1", "⏳ bash npm test", "html", false);
     expect(editText).not.toHaveBeenCalled();
   });
 
@@ -146,8 +146,8 @@ describe("bot/streaming/live-stream", () => {
     await stream.updateAssistant("s1", "m2", "Small reply");
     await vi.advanceTimersByTimeAsync(50);
 
-    expect(sendText).toHaveBeenNthCalledWith(1, "s1", "⏳ bash npm test", "markdown_v2", false);
-    expect(sendText).toHaveBeenNthCalledWith(2, "s1", "Small reply", "markdown_v2", false);
+    expect(sendText).toHaveBeenNthCalledWith(1, "s1", "⏳ bash npm test", "html", false);
+    expect(sendText).toHaveBeenNthCalledWith(2, "s1", "Small reply", "html", false);
     expect(editText).not.toHaveBeenCalled();
   });
 
@@ -168,7 +168,7 @@ describe("bot/streaming/live-stream", () => {
       "s1",
       20,
       "First message extended\n\n✅ tool finished",
-      "markdown_v2",
+      "html",
       false,
     );
   });
@@ -240,16 +240,16 @@ describe("bot/streaming/live-stream", () => {
     expect(sentTexts.join("")).not.toContain("...");
   });
 
-  it("splits oversized streams at the converted MarkdownV2 length, not the raw length", async () => {
+  it("splits oversized streams by the rendered HTML length, not the raw length", async () => {
     vi.useFakeTimers();
 
     const sendText = vi.fn().mockResolvedValue(71);
     const editText = vi.fn().mockResolvedValue(undefined);
     const stream = new LiveStream({ sendText, editText, throttleMs: 50 });
 
-    // Raw text is ~2900 chars (under the 4096 raw limit) but MarkdownV2
-    // escaping inflates it to ~5300 converted chars, which Telegram rejects.
-    const longText = `${"|".repeat(2400)}\n\n${"B".repeat(500)}`;
+    // Raw text is ~2400 chars (under the 4096 raw limit) but HTML escaping
+    // turns each "&" into "&amp;", inflating it past Telegram's hard limit.
+    const longText = `${"&".repeat(2400)}\n\n${"B".repeat(500)}`;
     await stream.updateAssistant("s1", "m1", longText);
     await vi.advanceTimersByTimeAsync(50);
 
@@ -257,7 +257,7 @@ describe("bot/streaming/live-stream", () => {
     expect(sentTexts.length).toBeGreaterThan(1);
     expect(sentTexts.every((text) => text.length <= 4096)).toBe(true);
 
-    const restored = sentTexts.join("").replace(/\\([_*[\]()~`>#+\-=|{}.!\\])/g, "$1");
+    const restored = sentTexts.join("").replace(/&amp;/g, "&");
     expect(restored.replace(/\s/g, "")).toBe(longText.replace(/\s/g, ""));
   });
 
@@ -284,7 +284,7 @@ describe("bot/streaming/live-stream", () => {
       }
     ).states.get("s1");
 
-    expect(editText).toHaveBeenLastCalledWith("s1", 52, "✅ todo step 2", "markdown_v2", false);
+    expect(editText).toHaveBeenLastCalledWith("s1", 52, "✅ todo step 2", "html", false);
     expect(internalState?.service.updates).toEqual(["✅ todo step 2"]);
   });
 
@@ -311,8 +311,8 @@ describe("bot/streaming/live-stream", () => {
       }
     ).states.get("s1");
 
-    expect(sendText).toHaveBeenCalledWith("s1", "⏳ bash npm test", "markdown_v2", false);
-    expect(editText).toHaveBeenLastCalledWith("s1", 53, "✅ bash npm test", "markdown_v2", false);
+    expect(sendText).toHaveBeenCalledWith("s1", "⏳ bash npm test", "html", false);
+    expect(editText).toHaveBeenLastCalledWith("s1", 53, "✅ bash npm test", "html", false);
     expect(internalState?.service.updates).toEqual(["✅ bash npm test"]);
   });
 
@@ -333,7 +333,7 @@ describe("bot/streaming/live-stream", () => {
     const renderedParts = sendText.mock.calls.map((call) => call[1]);
     expect(renderedParts[0]).toBe("A".repeat(4094));
     expect(renderedParts[1]).toBe("B");
-    expect(editText).toHaveBeenLastCalledWith("s1", 62, "BCCCC", "markdown_v2", false);
+    expect(editText).toHaveBeenLastCalledWith("s1", 62, "BCCCC", "html", false);
   });
 
   it("seals thinking into its own message and deletes the transient assistant message during final cleanup", async () => {
@@ -350,8 +350,8 @@ describe("bot/streaming/live-stream", () => {
 
     await stream.cleanupAfterFinalDelivery("s1");
 
-    expect(sendText).toHaveBeenNthCalledWith(1, "s1", "💭 Thinking", "markdown_v2", false);
-    expect(sendText).toHaveBeenNthCalledWith(2, "s1", "Final answer", "markdown_v2", false);
+    expect(sendText).toHaveBeenNthCalledWith(1, "s1", "<blockquote expandable>Thinking</blockquote>", "html", false);
+    expect(sendText).toHaveBeenNthCalledWith(2, "s1", "Final answer", "html", false);
     // The transient assistant-only message is deleted; the thinking message stays.
     expect(deleteText).toHaveBeenCalledWith("s1", 72);
     expect(editText).not.toHaveBeenCalled();
@@ -404,20 +404,11 @@ describe("bot/streaming/live-stream", () => {
 
     await expect(
       stream.finalizeCurrentMessage("s1", {
-        format: "markdown_v2",
         includeKeyboard: true,
-        rawFallbackText: "Final answer",
       }),
     ).resolves.toBe(true);
 
-    expect(editText).toHaveBeenLastCalledWith(
-      "s1",
-      101,
-      "Final answer",
-      "markdown_v2",
-      true,
-      "Final answer",
-    );
+    expect(editText).toHaveBeenLastCalledWith("s1", 101, "Final answer", "html", true);
     const internalState = (
       stream as unknown as {
         states: Map<
@@ -446,7 +437,7 @@ describe("bot/streaming/live-stream", () => {
 
     await expect(
       stream.finalizeCurrentMessage("s1", {
-        format: "markdown_v2",
+        format: "html",
         includeKeyboard: true,
         rawFallbackText: longText,
       }),
@@ -456,7 +447,7 @@ describe("bot/streaming/live-stream", () => {
       "s1",
       112,
       expect.any(String),
-      "markdown_v2",
+      "html",
       true,
       longText,
     );
@@ -482,7 +473,7 @@ describe("bot/streaming/live-stream", () => {
 
       await expect(
         stream.finalizeCurrentMessage("s1", {
-          format: "markdown_v2",
+          format: "html",
           includeKeyboard: false,
           renderedPart: { text: "Final answer", fallbackText: "Final answer", source: "plain" },
         }),
@@ -551,15 +542,15 @@ describe("bot/streaming/live-stream", () => {
     expect(sendText).toHaveBeenNthCalledWith(
       1,
       "s1",
-      "💭 first part of the reasoning\n\n✅ read src/app\\.ts",
-      "markdown_v2",
+      "<blockquote expandable>first part of the reasoning</blockquote>\n\n✅ read src/app.ts",
+      "html",
       false,
     );
     expect(sendText).toHaveBeenNthCalledWith(
       2,
       "s1",
-      "💭 and the continuation",
-      "markdown_v2",
+      "<blockquote expandable>and the continuation</blockquote>",
+      "html",
       false,
     );
   });
@@ -581,28 +572,25 @@ describe("bot/streaming/live-stream", () => {
     // Earlier reasoning must still be present: the block only ever grows.
     expect(lastEdit?.[0]).toBe("s1");
     expect(lastEdit?.[1]).toBe(501);
-    expect((lastEdit?.[2] as string).startsWith("💭 step one")).toBe(true);
+    expect((lastEdit?.[2] as string).startsWith("<blockquote expandable>step one")).toBe(true);
     expect(lastEdit?.[2]).toContain("step two");
   });
 
-  it("keeps only the tail when a thinking window is configured", async () => {
+  it("keeps the whole thinking block (no truncation) in an expandable quote", async () => {
     vi.useFakeTimers();
 
     const sendText = vi.fn().mockResolvedValue(203);
     const editText = vi.fn().mockResolvedValue(undefined);
-    const stream = new LiveStream({
-      sendText,
-      editText,
-      throttleMs: 50,
-      thinkingMaxChars: 80,
-    });
+    const stream = new LiveStream({ sendText, editText, throttleMs: 50 });
 
     const longThinking = Array.from({ length: 40 }, (_, index) => `thought ${index}`).join("\n");
     await stream.showThinking("s1", longThinking);
     await vi.advanceTimersByTimeAsync(50);
 
     const sentText = sendText.mock.calls[0]?.[1] as string;
+    expect(sentText.startsWith("<blockquote expandable>")).toBe(true);
+    expect(sentText.endsWith("</blockquote>")).toBe(true);
+    expect(sentText).toContain("thought 0\n");
     expect(sentText).toContain("thought 39");
-    expect(sentText).not.toContain("thought 0\n");
   });
 });

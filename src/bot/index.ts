@@ -632,16 +632,12 @@ async function deliverAssistantCompletion(sessionId: string, messageText: string
       return;
     }
 
-    const assistantParseMode = getAssistantParseMode();
-    const format = assistantParseMode === "MarkdownV2" ? "markdown_v2" : "raw";
     const finalParts = renderAssistantFinalPartsSafe(finalMessageText);
     const formattedParts = formatSummaryWithRawFallback(finalMessageText);
 
     if (formattedParts.length === 1) {
       const finalizedInPlace = await liveStream.finalizeCurrentMessage(sessionId, {
-        format,
         includeKeyboard: keyboardManager.isInitialized(target.scopeKey),
-        rawFallbackText: formattedParts[0]?.rawFallbackText,
         renderedPart: finalParts[0],
       });
 
@@ -733,7 +729,7 @@ function syncKeyboardContextFromPinnedState(scopeKey: string): void {
 async function sendSessionTextMessage(
   sessionId: string,
   text: string,
-  format: "raw" | "markdown_v2" = "raw",
+  format: "raw" | "markdown_v2" | "html" = "raw",
   includeKeyboard: boolean = false,
 ): Promise<number | null> {
   if (!botInstance) {
@@ -771,7 +767,7 @@ async function editSessionTextMessage(
   sessionId: string,
   messageId: number,
   text: string,
-  format: "raw" | "markdown_v2" = "raw",
+  format: "raw" | "markdown_v2" | "html" = "raw",
   _includeKeyboard: boolean = false,
   rawFallbackText?: string,
 ): Promise<void> {
@@ -880,18 +876,17 @@ async function sendSessionDocumentMessage(
 
 const liveStream = new LiveStream({
   throttleMs: config.bot.responseStreamThrottleMs,
-  thinkingMaxChars: config.bot.thinkingMaxChars,
   sendText: async (
     sessionId: string,
     text: string,
-    format: "raw" | "markdown_v2" = "raw",
+    format: "raw" | "markdown_v2" | "html" = "raw",
     includeKeyboard: boolean = false,
   ) => await sendSessionTextMessage(sessionId, text, format, includeKeyboard),
   editText: async (
     sessionId: string,
     messageId: number,
     text: string,
-    format: "raw" | "markdown_v2" = "raw",
+    format: "raw" | "markdown_v2" | "html" = "raw",
     includeKeyboard: boolean = false,
     rawFallbackText?: string,
   ) =>

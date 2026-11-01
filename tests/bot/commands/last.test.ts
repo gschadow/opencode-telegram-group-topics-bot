@@ -77,7 +77,7 @@ describe("bot/commands/last", () => {
     expect(sendMessageMock).toHaveBeenCalledWith(
       -100,
       `${t("last.title")}\n\n${t("sessions.preview.agent")} Latest agent reply`,
-      { message_thread_id: 22, parse_mode: "MarkdownV2" },
+      { message_thread_id: 22, parse_mode: "HTML" },
     );
   });
 
@@ -109,7 +109,7 @@ describe("bot/commands/last", () => {
     expect(sendMessageMock).toHaveBeenCalledWith(
       -100,
       `${t("last.title")}\n\n${t("sessions.preview.agent")} Latest completed agent reply`,
-      { message_thread_id: 22, parse_mode: "MarkdownV2" },
+      { message_thread_id: 22, parse_mode: "HTML" },
     );
   });
 
@@ -145,7 +145,7 @@ describe("bot/commands/last", () => {
     expect(sendMessageMock).toHaveBeenCalledWith(
       -100,
       `${t("last.title")}\n\n${t("sessions.preview.agent")} Actual latest final reply`,
-      { message_thread_id: 22, parse_mode: "MarkdownV2" },
+      { message_thread_id: 22, parse_mode: "HTML" },
     );
   });
 

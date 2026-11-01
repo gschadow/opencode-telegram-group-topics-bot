@@ -12,7 +12,7 @@ interface SendMessageWithMarkdownFallbackParams {
   text: string;
   rawFallbackText?: string;
   options?: TelegramSendMessageOptions;
-  parseMode?: "Markdown" | "MarkdownV2";
+  parseMode?: "Markdown" | "MarkdownV2" | "HTML";
 }
 
 interface EditMessageWithMarkdownFallbackParams {
@@ -22,7 +22,7 @@ interface EditMessageWithMarkdownFallbackParams {
   text: string;
   rawFallbackText?: string;
   options?: TelegramEditMessageOptions;
-  parseMode?: "Markdown" | "MarkdownV2";
+  parseMode?: "Markdown" | "MarkdownV2" | "HTML";
 }
 
 const MARKDOWN_PARSE_ERROR_MARKERS = [
@@ -86,6 +86,16 @@ export function escapeTelegramMarkdownV2(text: string): string {
 
 function unescapeTelegramMarkdownV2(text: string): string {
   return text.replace(MARKDOWN_V2_ESCAPED_CHAR, "$1");
+}
+
+/** Plain-text rendering of our Telegram HTML, used when the HTML is rejected. */
+function htmlToPlainText(text: string): string {
+  return text
+    .replace(/<[^>]*>/g, "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, "&");
 }
 
 function stripMarkdownFormattingOptions<
@@ -232,7 +242,12 @@ export async function sendMessageWithMarkdownFallback({
   };
 
   const fallbackText =
-    rawFallbackText ?? (parseMode === "MarkdownV2" ? unescapeTelegramMarkdownV2(text) : text);
+    rawFallbackText ??
+    (parseMode === "MarkdownV2"
+      ? unescapeTelegramMarkdownV2(text)
+      : parseMode === "HTML"
+        ? htmlToPlainText(text)
+        : text);
 
   try {
     return await api.sendMessage(chatId, text, markdownOptions);
@@ -306,7 +321,12 @@ export async function editMessageWithMarkdownFallback({
   };
 
   const fallbackText =
-    rawFallbackText ?? (parseMode === "MarkdownV2" ? unescapeTelegramMarkdownV2(text) : text);
+    rawFallbackText ??
+    (parseMode === "MarkdownV2"
+      ? unescapeTelegramMarkdownV2(text)
+      : parseMode === "HTML"
+        ? htmlToPlainText(text)
+        : text);
 
   try {
     return await api.editMessageText(chatId, messageId, text, markdownOptions);

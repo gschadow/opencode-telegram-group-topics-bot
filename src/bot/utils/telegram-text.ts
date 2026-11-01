@@ -11,7 +11,7 @@ type EditMessageApi = Pick<Api<RawApi>, "editMessageText">;
 type TelegramSendMessageOptions = Parameters<SendMessageApi["sendMessage"]>[2];
 type TelegramEditMessageOptions = Parameters<EditMessageApi["editMessageText"]>[3];
 
-export type TelegramTextFormat = "raw" | "markdown_v2";
+export type TelegramTextFormat = "raw" | "markdown_v2" | "html";
 
 interface SendBotTextParams {
   api: SendMessageApi;
@@ -32,9 +32,13 @@ interface EditBotTextParams {
   format?: TelegramTextFormat;
 }
 
-function resolveParseMode(format: TelegramTextFormat | undefined): "MarkdownV2" | undefined {
+function resolveParseMode(format: TelegramTextFormat | undefined): "MarkdownV2" | "HTML" | undefined {
   if (format === "markdown_v2") {
     return "MarkdownV2";
+  }
+
+  if (format === "html") {
+    return "HTML";
   }
 
   return undefined;
