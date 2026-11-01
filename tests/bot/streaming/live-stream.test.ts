@@ -196,13 +196,8 @@ describe("bot/streaming/live-stream", () => {
     const sendText = vi.fn().mockResolvedValue(200);
     const editText = vi.fn().mockResolvedValue(undefined);
     // A window larger than the thinking text keeps the incremental-commit path
-    // under test (the default window would cap the block below the limit).
-    const stream = new LiveStream({
-      sendText,
-      editText,
-      throttleMs: 50,
-      thinkingMaxChars: 100_000,
-    });
+    // under test (a configured window would cap the block below the limit).
+    const stream = new LiveStream({ sendText, editText, throttleMs: 50 });
 
     // One giant thinking line that already exceeds one Telegram message.
     const bigThinking = "x".repeat(4200);
@@ -536,7 +531,61 @@ describe("bot/streaming/live-stream", () => {
     expect(sendText).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps only the tail of very long thinking in the streamed message", async () => {
+  it("continues thinking in the next message after a seal without re-sending the prefix", async () => {
+    vi.useFakeTimers();
+
+    const sendText = vi.fn().mockResolvedValueOnce(401).mockResolvedValueOnce(402);
+    const editText = vi.fn().mockResolvedValue(undefined);
+    const stream = new LiveStream({ sendText, editText, throttleMs: 50 });
+
+    await stream.showThinking("s1", "first part of the reasoning");
+    stream.pushServiceUpdate("s1", "✅ read src/app.ts");
+    await stream.sealCurrentMessage("s1");
+
+    await stream.showThinking("s1", "first part of the reasoning and the continuation");
+    await vi.advanceTimersByTimeAsync(50);
+
+    // The sealed message keeps the reasoning shown so far (plus the tool line);
+    // the next message continues from where it stopped instead of replaying
+    // the whole reasoning block.
+    expect(sendText).toHaveBeenNthCalledWith(
+      1,
+      "s1",
+      "💭 first part of the reasoning\n\n✅ read src/app\\.ts",
+      "markdown_v2",
+      false,
+    );
+    expect(sendText).toHaveBeenNthCalledWith(
+      2,
+      "s1",
+      "💭 and the continuation",
+      "markdown_v2",
+      false,
+    );
+  });
+
+  it("grows the thinking message by appending instead of replacing it", async () => {
+    vi.useFakeTimers();
+
+    const sendText = vi.fn().mockResolvedValue(501);
+    const editText = vi.fn().mockResolvedValue(undefined);
+    const stream = new LiveStream({ sendText, editText, throttleMs: 50 });
+
+    await stream.showThinking("s1", "step one");
+    await vi.advanceTimersByTimeAsync(50);
+    await stream.showThinking("s1", "step one\nstep two");
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(sendText).toHaveBeenCalledTimes(1);
+    const lastEdit = editText.mock.calls.at(-1);
+    // Earlier reasoning must still be present: the block only ever grows.
+    expect(lastEdit?.[0]).toBe("s1");
+    expect(lastEdit?.[1]).toBe(501);
+    expect((lastEdit?.[2] as string).startsWith("💭 step one")).toBe(true);
+    expect(lastEdit?.[2]).toContain("step two");
+  });
+
+  it("keeps only the tail when a thinking window is configured", async () => {
     vi.useFakeTimers();
 
     const sendText = vi.fn().mockResolvedValue(203);

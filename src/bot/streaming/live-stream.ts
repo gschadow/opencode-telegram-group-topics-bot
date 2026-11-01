@@ -442,12 +442,27 @@ export class LiveStream {
       .join("\n\n")
       .trim();
 
+    // Everything rendered so far has just been flushed into the message that
+    // is being sealed, so the thinking cursor moves to the end of it. Without
+    // this the next thinking update would start from the beginning again and
+    // duplicate the whole reasoning block.
+    if (!resetAssistantState && state.messageId !== null) {
+      const renderedThinking = buildThinkingMessage(
+        state.service.thinkingText,
+        [],
+        this.thinkingMaxChars,
+      );
+      if (renderedThinking) {
+        state.service.thinkingCommittedLength = renderedThinking.length;
+      }
+    }
+
     state.messageId = null;
     state.lastSentText = "";
     state.entries = [];
-    state.service = { thinkingText: null, thinkingCommittedLength: 0, updates: [] };
 
     if (resetAssistantState) {
+      state.service = { thinkingText: null, thinkingCommittedLength: 0, updates: [] };
       state.assistant = {
         messageId: null,
         fullText: "",
@@ -457,6 +472,16 @@ export class LiveStream {
       };
       return;
     }
+
+    // Keep the thinking cursor across a message boundary. The same reasoning
+    // stream continues in the next message, so only the not-yet-shown tail may
+    // be rendered there — resetting it would re-send the whole accumulated
+    // reasoning as a duplicate block.
+    state.service = {
+      thinkingText: state.service.thinkingText,
+      thinkingCommittedLength: state.service.thinkingCommittedLength,
+      updates: [],
+    };
 
     if (state.assistant.messageId) {
       state.assistant.committedLength = state.assistant.fullText.length;
@@ -802,7 +827,7 @@ export class LiveStream {
     // The rendered block is a rolling tail window, so its beginning changes as
     // the reasoning grows. Once a window is active the committed-length slice is
     // meaningless — always render the whole (bounded) window instead.
-    const truncated = thinkingText.length > this.thinkingMaxChars;
+    const truncated = this.thinkingMaxChars > 0 && thinkingText.length > this.thinkingMaxChars;
     const fullRendered = buildThinkingMessage(thinkingText, [], this.thinkingMaxChars);
     const existingIndex = state.entries.findIndex(
       (entry) => entry.kind === "service" && entry.replaceKey === THINKING_PREFIX,
@@ -821,7 +846,11 @@ export class LiveStream {
     const committed = truncated
       ? 0
       : Math.min(state.service.thinkingCommittedLength, fullRendered.length);
-    const visible = fullRendered.slice(committed).trimStart();
+    const startsMidLine = !truncated && committed > 0 && fullRendered[committed - 1] !== "\n";
+    const tail = fullRendered.slice(committed).trimStart();
+    // A continuation that starts mid-line (the reasoning simply kept writing the
+    // same line) is headed with the marker so the message does not look truncated.
+    const visible = startsMidLine && tail ? `💭 ${tail}` : tail;
     if (!visible) {
       return;
     }

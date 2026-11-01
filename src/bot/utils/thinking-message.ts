@@ -1,10 +1,10 @@
 /**
- * How much of the model's reasoning is kept visible. Reasoning streams can grow
- * to tens of thousands of characters; showing all of it floods the chat (and
- * Telegram caps a message at 4096). A rolling tail window keeps the live
- * "what is it thinking right now" view without the scrollback cost.
+ * How much of the model's reasoning is kept visible. `0` (the default) keeps
+ * everything: the thinking message grows by edits and rolls over into a new
+ * message at Telegram's length limit, so the full reasoning trail stays
+ * readable. A positive value switches to a rolling tail window instead.
  */
-export const DEFAULT_THINKING_MAX_CHARS = 1200;
+export const DEFAULT_THINKING_MAX_CHARS = 0;
 
 export const THINKING_TRUNCATED_MARKER = "💭 …";
 
