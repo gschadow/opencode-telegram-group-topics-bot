@@ -25,10 +25,12 @@ table and are not used; the accessibility argument for them does not apply.
 
 - `src/telegram/render/table-layout.ts` — width-constrained monospace layout.
   Word-wraps inside columns, right-aligns numeric columns (header row
-  excluded from detection), CJK/emoji = 2 cells, minimises
-  `width*height + breaks*width` inside the character cap so mid-word splits
-  like `ASP-\n100` lose against a slightly wider layout. Only layouts that
-  fit the cap are eligible.
+  excluded from detection), CJK/emoji = 2 cells, and minimises `width*height`
+  inside the character cap. Each column floor is its longest single token
+  (capped at 24 chars for URLs/hashes), so words are **never** broken
+  mid-token to squeeze a table under the cap: if the no-break layout exceeds
+  the cap the table is reported as not fitting and goes to the image path.
+  Rationale: `Acetylsali / cylic` is worse than an image.
 - `src/telegram/render/table-image.ts` — headless Chrome. One measurement run
   (`--dump-dom` + in-page JS over all candidate widths), then one screenshot
   at the minimum-area width. PNG size read from the IHDR header, results
@@ -44,15 +46,23 @@ table and are not used; the accessibility argument for them does not apply.
   bold-header `a │ b │ c` text that wrapped into mush.
 
 Config (documented in README "Tables in Telegram"):
-`TABLE_FIT_WIDTH` (44), `TABLE_IMAGE_ENABLED` (true), `TABLE_IMAGE_CHROME`,
+`TABLE_FIT_WIDTH` (80), `TABLE_IMAGE_ENABLED` (true), `TABLE_IMAGE_CHROME`,
 `TABLE_IMAGE_MIN_WIDTH`/`TABLE_IMAGE_MAX_WIDTH` (320/1100),
 `TABLE_IMAGE_MAX_HEIGHT` (7000), `TABLE_IMAGE_TIMEOUT_MS` (20000).
 
 ## Open items
 
-- **Ruler probe answer pending**: which monospace width fits on Gunther's
-  phone. `TABLE_FIT_WIDTH` is 44 until then; more tables take the cheap
-  inline path if the real number is higher.
+- **Fit width 80** (2026-11-01): a phone in portrait fits roughly
+  half of that, in landscape about 80, so tables up to 80 characters stay
+  inline and the user rotates the phone instead of getting an image. Wrapping
+  is the accepted trade-off up to that point; beyond it the image wins.
+- The web/desktop client is much wider than 80 and is not compensated for;
+  the cap is a single global number because the bot cannot know the client.
+- Reference numbers for the 8-column inventory sample (4 rows): 82 columns is
+  the narrowest no-word-break layout; 97 is the natural one. Probes A (82) and
+  B (97) were sent to the group to find out what landscape really fits; if 97
+  reads fine in landscape, raising `TABLE_FIT_WIDTH` to ~100 keeps almost
+  every table inline.
 - Taller than `TABLE_IMAGE_MAX_HEIGHT` falls back to text — splitting a very
   tall table into several images is not implemented yet.
 - `tests/bot/commands/new.test.ts` has 3 failures that predate this work

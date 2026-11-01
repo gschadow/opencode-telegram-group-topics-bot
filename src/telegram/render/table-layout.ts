@@ -18,8 +18,22 @@ import type { TelegramBlock } from "./types.js";
 export const CELL_SEPARATOR = " | ";
 /** Minimum usable column width (fits at least "abc" or a wrapped digit). */
 export const MIN_COLUMN_WIDTH = 4;
-/** Default character budget for a Telegram monospace line on a phone. */
-export const DEFAULT_TABLE_FIT_WIDTH = 44;
+/**
+ * A column never gets narrower than its longest token, so words are wrapped but
+ * never broken mid-word ("Acetylsali\ncylic" is unreadable). Tokens longer than
+ * this (URLs, hashes) are the exception: they may break rather than widen the
+ * whole table.
+ */
+export const MAX_TOKEN_WIDTH = 24;
+/**
+ * Default character budget for a Telegram monospace line.
+ *
+ * A phone in portrait fits well under this, but a `<pre>` block re-wraps at the
+ * screen edge instead of scrolling, so the practical choice is: keep the table
+ * inside a width the user can read by rotating the phone to landscape, and only
+ * fall back to an image beyond that.
+ */
+export const DEFAULT_TABLE_FIT_WIDTH = 80;
 
 export interface TableLayoutOptions {
   /** Maximum line width in character cells. */
@@ -182,6 +196,19 @@ function normalizeRows(rows: string[][]): { rows: string[][]; columnCount: numbe
   };
 }
 
+function longestToken(text: string): number {
+  return text.split(" ").reduce((max, word) => Math.max(max, displayWidth(word)), 0);
+}
+
+/** Column floor: the longest single token, so wrapping only happens between words. */
+function minimumWidths(rows: string[][]): number[] {
+  const columnCount = rows[0]?.length ?? 0;
+  return Array.from({ length: columnCount }, (_, column) => {
+    const longest = rows.reduce((max, row) => Math.max(max, longestToken(row[column] ?? "")), 0);
+    return Math.min(MAX_TOKEN_WIDTH, Math.max(MIN_COLUMN_WIDTH, longest));
+  });
+}
+
 function naturalWidths(rows: string[][]): number[] {
   const columnCount = rows[0]?.length ?? 0;
   return Array.from({ length: columnCount }, (_, column) =>
@@ -194,14 +221,14 @@ function naturalWidths(rows: string[][]): number[] {
  * always the one that decides the row height, so shrinking it first is what
  * keeps the total height (and therefore the area) down.
  */
-function allocateWidths(natural: number[], budget: number, minWidth: number): number[] {
-  const widths = natural.map((width) => Math.max(minWidth, Math.ceil(width)));
+function allocateWidths(natural: number[], budget: number, minima: number[]): number[] {
+  const widths = natural.map((width, index) => Math.max(minima[index] ?? MIN_COLUMN_WIDTH, Math.ceil(width)));
   let total = widths.reduce((sum, width) => sum + width, 0);
 
   while (total > budget) {
     let widest = -1;
     for (let index = 0; index < widths.length; index += 1) {
-      if (widths[index] <= minWidth) {
+      if (widths[index] <= (minima[index] ?? MIN_COLUMN_WIDTH)) {
         continue;
       }
       if (widest === -1 || widths[index] > widths[widest]) {
@@ -258,14 +285,14 @@ function totalWidth(widths: number[], columnCount: number): number {
  * The proportional split above is only a starting point; the height is a
  * stepwise function of the column widths, so a small local search pays off.
  */
-function refineWidths(rows: string[][], widths: number[], minWidth: number): number[] {
+function refineWidths(rows: string[][], widths: number[], minima: number[]): number[] {
   let best = [...widths];
   let bestScore = scoreLayout(rows, best, best.length);
 
   for (let pass = 0; pass < 3; pass += 1) {
     let improved = false;
     for (let from = 0; from < best.length; from += 1) {
-      if (best[from] <= minWidth) {
+      if (best[from] <= (minima[from] ?? MIN_COLUMN_WIDTH)) {
         continue;
       }
       for (let to = 0; to < best.length; to += 1) {
@@ -335,15 +362,18 @@ export function layoutTable(rows: string[][], options: TableLayoutOptions = {}):
   }
 
   const natural = naturalWidths(normalized);
+  const minima = minimumWidths(normalized);
   const separatorBudget = CELL_SEPARATOR.length * (columnCount - 1);
-  const minTotal = MIN_COLUMN_WIDTH * columnCount + separatorBudget;
+  const minTotal = minima.reduce((sum, width) => sum + width, 0) + separatorBudget;
   // The header row is text by definition, so it never decides numeric alignment.
   const bodyRows = normalized.slice(1);
   const numeric = Array.from({ length: columnCount }, (_, column) =>
     isNumericColumn(bodyRows, column),
   );
 
-  const naturalWidthsCandidate = natural.map((width) => Math.max(MIN_COLUMN_WIDTH, width));
+  const naturalWidthsCandidate = natural.map((width, index) =>
+    Math.max(minima[index] ?? MIN_COLUMN_WIDTH, width),
+  );
   const naturalTotal = totalWidth(naturalWidthsCandidate, columnCount);
 
   // Only layouts inside the width cap are eligible: a wide table is not
@@ -357,8 +387,8 @@ export function layoutTable(rows: string[][], options: TableLayoutOptions = {}):
   if (!haveFeasible && maxWidth >= minTotal) {
     const seed = refineWidths(
       normalized,
-      allocateWidths(natural, maxWidth - separatorBudget, MIN_COLUMN_WIDTH),
-      MIN_COLUMN_WIDTH,
+      allocateWidths(natural, maxWidth - separatorBudget, minima),
+      minima,
     );
     bestWidths = seed;
     bestTotal = totalWidth(seed, columnCount);
@@ -368,11 +398,11 @@ export function layoutTable(rows: string[][], options: TableLayoutOptions = {}):
 
   for (let budget = minTotal; budget <= maxWidth; budget += 1) {
     const cellBudget = budget - separatorBudget;
-    if (cellBudget < MIN_COLUMN_WIDTH * columnCount) {
+    if (cellBudget < minTotal - separatorBudget) {
       continue;
     }
-    const allocated = allocateWidths(natural, cellBudget, MIN_COLUMN_WIDTH);
-    const refined = refineWidths(normalized, allocated, MIN_COLUMN_WIDTH);
+    const allocated = allocateWidths(natural, cellBudget, minima);
+    const refined = refineWidths(normalized, allocated, minima);
     const width = totalWidth(refined, columnCount);
     if (width > maxWidth) {
       continue;

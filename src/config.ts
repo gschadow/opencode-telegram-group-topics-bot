@@ -160,7 +160,7 @@ export const config = {
   },
   tables: {
     /** Character budget for an inline monospace table (Telegram `<pre>` does not scroll). */
-    fitWidth: getOptionalPositiveIntEnvVar("TABLE_FIT_WIDTH", 44),
+    fitWidth: getOptionalPositiveIntEnvVar("TABLE_FIT_WIDTH", 80),
     /** Render tables that do not fit inline as images (headless Chrome). */
     imageEnabled: getOptionalBooleanEnvVar("TABLE_IMAGE_ENABLED", true),
     /** Chrome/Chromium binary for table images; autodetected when empty. */

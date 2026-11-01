@@ -21,7 +21,7 @@ describe("telegram/render/table-layout", () => {
   });
 
   it("never exceeds the width cap when a layout inside it exists", () => {
-    for (const maxWidth of [30, 36, 44, 60]) {
+    for (const maxWidth of [44, 60, 80]) {
       const layout = layoutTable(sample, { maxWidth });
       expect(layout.fits).toBe(true);
       expect(layout.width).toBeLessThanOrEqual(maxWidth);
@@ -34,12 +34,29 @@ describe("telegram/render/table-layout", () => {
   });
 
   it("wraps cell text inside its column instead of widening the table", () => {
-    const layout = layoutTable(sample, { maxWidth: DEFAULT_TABLE_FIT_WIDTH });
+    const layout = layoutTable(sample, { maxWidth: 48 });
     expect(layout.fits).toBe(true);
     expect(layout.lines.length).toBeGreaterThan(sample.length + 1);
     for (const line of layout.lines) {
-      expect(displayWidth(line)).toBeLessThanOrEqual(DEFAULT_TABLE_FIT_WIDTH);
+      expect(displayWidth(line)).toBeLessThanOrEqual(48);
     }
+  });
+
+  it("never breaks a word just to squeeze a table under the cap", () => {
+    const eightColumns = [
+      ["Lot", "Product name", "Qty", "Unit", "Total", "Batch", "Expiry", "Location"],
+      ["ASP-100", "Acetylsalicylic acid 100mg", "12", "4.20", "50.40", "B-2291", "2027-03-31", "Shelf A1"],
+    ];
+    // This table needs 80 columns without breaking a word; a cap below that
+    // must not produce "Acetylsali / cylic", it must report that it does not fit.
+    const tight = layoutTable(eightColumns, { maxWidth: 76 });
+    expect(tight.fits).toBe(false);
+    expect(tight.lines.join("\n")).not.toContain("Acetylsali\n");
+
+    const roomy = layoutTable(eightColumns, { maxWidth: 80 });
+    expect(roomy.fits).toBe(true);
+    expect(roomy.lines.join("\n")).toContain("Acetylsalicylic");
+    expect(DEFAULT_TABLE_FIT_WIDTH).toBe(80);
   });
 
   it("reports fits=false for a table that cannot be squeezed", () => {
