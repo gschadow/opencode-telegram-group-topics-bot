@@ -50,6 +50,18 @@ Config (documented in README "Tables in Telegram"):
 `TABLE_IMAGE_MIN_WIDTH`/`TABLE_IMAGE_MAX_WIDTH` (320/1100),
 `TABLE_IMAGE_MAX_HEIGHT` (7000), `TABLE_IMAGE_TIMEOUT_MS` (20000).
 
+## Final policy (confirmed by Gunther, 2026-11-01)
+
+**A: up to 88 columns inline, above 88 an image.** Confirmed after seeing both
+paths live. The accepted cost of A is that a table between roughly 44 and 88
+columns wraps inside the `<pre>` in portrait and only lines up after rotating
+the phone; the alternative (image for anything above portrait width) was
+rejected because images cannot be copy-pasted and are not inline, so they need
+the reference line to stay attached to the text.
+
+Known and accepted: an image table is a separate message. The placeholder line
+(`📊 Table N — rendered as an image below`) is the link between them.
+
 ## Open items
 
 - **Fit width 88** (measured 2026-11-01 with a 82..93 character ruler in the
