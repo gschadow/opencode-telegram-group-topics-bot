@@ -340,7 +340,13 @@ scripts/restart-bot-safely.sh                 # wait for idle, then restart
 scripts/restart-bot-safely.sh --timeout 600   # give up waiting after 10 min
 scripts/restart-bot-safely.sh --force         # restart now, even if busy
 scripts/restart-bot-safely.sh --dry-run       # show what would happen
+scripts/restart-bot-safely.sh --settle 20     # 20 s grace after the last turn
 ```
+
+`--settle` is what makes it safe to run the deploy *from* a live session (e.g. the
+bot restarting itself from a Telegram turn): the session that issued it goes idle
+when its turn ends, and the grace period lets the final message be delivered
+before the restart.
 
 A **server** restart is different: the server sweeps orphaned execution claims on
 boot and resumes those turns automatically with a synthetic "continue" message

@@ -14,6 +14,9 @@
 #   scripts/restart-bot-safely.sh --timeout 600   # give up waiting after 10 min
 #   scripts/restart-bot-safely.sh --force         # restart now, even if busy
 #   scripts/restart-bot-safely.sh --dry-run       # show what would happen
+#   scripts/restart-bot-safely.sh --settle 20     # wait 20 s after the last turn
+#                                                  (safe when the deploy itself
+#                                                   runs from a live session)
 #
 # Environment:
 #   OPENCODE_BOT_ENV     env file with OPENCODE_API_URL + credentials
@@ -25,6 +28,7 @@ set -euo pipefail
 ENV_FILE="${OPENCODE_BOT_ENV:-$HOME/.config/opencode-telegram-group-topics-bot/.env}"
 BOT_UNIT="${BOT_UNIT:-opencode-telegram.service}"
 POLL_INTERVAL_SEC="${POLL_INTERVAL_SEC:-5}"
+SETTLE_SEC="${SETTLE_SEC:-0}"
 TIMEOUT_SEC=3600
 FORCE=0
 DRY_RUN=0
@@ -36,6 +40,10 @@ while [ $# -gt 0 ]; do
     --timeout)
       shift
       TIMEOUT_SEC="${1:?--timeout needs a value in seconds}"
+      ;;
+    --settle)
+      shift
+      SETTLE_SEC="${1:?--settle needs a value in seconds}"
       ;;
     -h | --help)
       sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
@@ -116,6 +124,11 @@ else
       printf '  %ss still running: %s\n' "$waited" "$names"
     done
   fi
+fi
+
+if [ "$SETTLE_SEC" -gt 0 ]; then
+  echo "waiting ${SETTLE_SEC}s for in-flight deliveries to finish ..."
+  sleep "$SETTLE_SEC"
 fi
 
 if [ "$DRY_RUN" -eq 1 ]; then

@@ -593,4 +593,27 @@ describe("bot/streaming/live-stream", () => {
     expect(sentText).toContain("thought 0\n");
     expect(sentText).toContain("thought 39");
   });
+
+  it("renders a pre-rendered service entry verbatim instead of escaping it", async () => {
+    vi.useFakeTimers();
+
+    const sendText = vi.fn().mockResolvedValue(601);
+    const editText = vi.fn().mockResolvedValue(undefined);
+    const stream = new LiveStream({ sendText, editText, throttleMs: 50 });
+
+    stream.replaceServiceByPrefix(
+      "s1",
+      "__tool__",
+      "✅ shell npm test",
+      "✅ <b>shell</b> npm test\n<blockquote expandable>command: npm test</blockquote>",
+    );
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(sendText).toHaveBeenCalledWith(
+      "s1",
+      "✅ <b>shell</b> npm test\n<blockquote expandable>command: npm test</blockquote>",
+      "html",
+      false,
+    );
+  });
 });

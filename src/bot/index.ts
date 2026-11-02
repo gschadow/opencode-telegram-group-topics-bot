@@ -140,6 +140,7 @@ import { assistantRunState } from "./assistant-run-state.js";
 import { formatAssistantRunFooter } from "./utils/assistant-run-footer.js";
 import { renderAssistantFinalPartsSafe } from "./utils/assistant-rendering.js";
 import { sendTableImages } from "./utils/send-table-images.js";
+import { formatToolMessageHtml } from "./utils/tool-message.js";
 
 let botInstance: Bot<Context> | null = null;
 const initializedCommandChats = new Set<number>();
@@ -379,28 +380,16 @@ const sessionOutputCoordinator = new SessionOutputCoordinator({
       try {
         const target = getTargetBySessionId(sessionId);
         const projectWorktree = target ? getCurrentProject(target.scopeKey)?.worktree : undefined;
-        const message = formatToolInfo(toolInfo, projectWorktree);
-        if (!message) {
+        const toolMessage = formatToolMessageHtml(toolInfo, { projectWorktree });
+        if (!toolMessage) {
           return;
         }
 
-        const status = "status" in toolInfo.state ? toolInfo.state.status : undefined;
         const streamKey =
           toolInfo.tool === "todowrite" ? TODO_STREAM_PREFIX : getToolStreamKey(toolInfo.callId);
 
         await liveStream.breakServiceBoundary(sessionId);
-
-        if (status === "running") {
-          liveStream.replaceServiceByPrefix(sessionId, streamKey, `⏳ ${message}`);
-          return;
-        }
-
-        if (status === "error") {
-          liveStream.replaceServiceByPrefix(sessionId, streamKey, `❌ ${message}`);
-          return;
-        }
-
-        liveStream.replaceServiceByPrefix(sessionId, streamKey, `✅ ${message}`);
+        liveStream.replaceServiceByPrefix(sessionId, streamKey, toolMessage.plain, toolMessage.html);
       } catch (err) {
         logger.error("Failed to send tool notification to Telegram:", err);
       }

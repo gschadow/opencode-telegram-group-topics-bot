@@ -19,6 +19,10 @@ function convertEntryToTelegramHtml(entry: StreamEntry): string {
   }
 
   if (entry.kind === "service") {
+    if (entry.html) {
+      return entry.html;
+    }
+
     return entry.replaceKey === THINKING_PREFIX
       ? convertThinkingToTelegramHtml(text)
       : escapeTelegramHtml(text);
@@ -76,6 +80,8 @@ interface ServiceEntry {
   kind: "service";
   text: string;
   replaceKey?: string;
+  /** Pre-rendered Telegram HTML (used verbatim); `text` stays the plain form. */
+  html?: string;
 }
 
 type StreamEntry = AssistantEntry | ServiceEntry;
@@ -215,6 +221,12 @@ function splitServiceEntry(
   entry: ServiceEntry,
   limit: number,
 ): [ServiceEntry, ServiceEntry | null] {
+  if (entry.html) {
+    // Pre-rendered HTML cannot be cut without breaking tags; the producer caps
+    // the block sizes so it always fits in one message.
+    return [entry, null];
+  }
+
   const isThinking = entry.replaceKey === THINKING_PREFIX;
   const [prefixText, suffixText] = splitLongText(
     entry.text,
@@ -376,7 +388,7 @@ export class LiveStream {
     });
   }
 
-  replaceServiceByPrefix(sessionId: string, prefix: string, text: string): void {
+  replaceServiceByPrefix(sessionId: string, prefix: string, text: string, html?: string): void {
     const normalizedPrefix = prefix.trim();
     if (!sessionId || !normalizedPrefix) {
       return;
@@ -407,6 +419,7 @@ export class LiveStream {
         kind: "service",
         text: normalizedText,
         replaceKey: normalizedPrefix,
+        html: html?.trim() || undefined,
       };
 
       if (existingIndex >= 0) {
