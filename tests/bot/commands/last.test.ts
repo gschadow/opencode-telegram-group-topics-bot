@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Context } from "grammy";
-import { lastCommand } from "../../../src/bot/commands/last.js";
+import { lastCommand, truncateForTelegram } from "../../../src/bot/commands/last.js";
 import { t } from "../../../src/i18n/index.js";
 import { questionManager } from "../../../src/question/manager.js";
 
@@ -77,7 +77,7 @@ describe("bot/commands/last", () => {
     expect(sendMessageMock).toHaveBeenCalledWith(
       -100,
       `${t("last.title")}\n\n${t("sessions.preview.agent")} Latest agent reply`,
-      { message_thread_id: 22, parse_mode: "HTML" },
+      { message_thread_id: 22 },
     );
   });
 
@@ -109,7 +109,7 @@ describe("bot/commands/last", () => {
     expect(sendMessageMock).toHaveBeenCalledWith(
       -100,
       `${t("last.title")}\n\n${t("sessions.preview.agent")} Latest completed agent reply`,
-      { message_thread_id: 22, parse_mode: "HTML" },
+      { message_thread_id: 22 },
     );
   });
 
@@ -145,8 +145,57 @@ describe("bot/commands/last", () => {
     expect(sendMessageMock).toHaveBeenCalledWith(
       -100,
       `${t("last.title")}\n\n${t("sessions.preview.agent")} Actual latest final reply`,
-      { message_thread_id: 22, parse_mode: "HTML" },
+      { message_thread_id: 22 },
     );
+  });
+
+  it("renders a table from the replayed message as preformatted text", async () => {
+    mocked.sessionMessagesMock.mockResolvedValueOnce({
+      data: [
+        {
+          info: { role: "assistant", time: { created: 1 } },
+          parts: [
+            {
+              type: "text",
+              text: "Here is the table:\n\n| Lot | Qty |\n|---|--:|\n| ASP-100 | 12 |\n| BPC-25 | 40 |",
+            },
+          ],
+        },
+      ],
+      error: null,
+    });
+    const replyMock = vi.fn().mockResolvedValue(undefined);
+    const sendMessageMock = vi.fn().mockResolvedValue(undefined);
+    const ctx = {
+      chat: { id: -100, type: "supergroup" },
+      api: { sendMessage: sendMessageMock },
+      message: { text: "/last", message_thread_id: 22 },
+      reply: replyMock,
+    } as unknown as Context;
+
+    await lastCommand(ctx as never);
+
+    const [, text, options] = sendMessageMock.mock.calls[0] as [
+      number,
+      string,
+      { entities?: Array<{ type: string }> },
+    ];
+    expect(options.entities?.map((entity) => entity.type)).toContain("pre");
+    expect(text).toContain("ASP-100 |   12");
+    expect(text).not.toContain("|---|");
+  });
+
+  it("truncates at a paragraph boundary so a table is never cut in half", () => {
+    const table = "| Lot | Qty |\n|---|--:|\n| ASP-100 | 12 |\n";
+    const text = `${"x".repeat(300)}\n\n${table}`;
+    const truncated = truncateForTelegram(`${text}${"y".repeat(200)}`, 400);
+
+    expect(truncated.length).toBeLessThanOrEqual(404);
+    expect(truncated.endsWith("…")).toBe(true);
+    // Either the whole table survived or none of it -- never a bare header row.
+    const hasHeader = truncated.includes("| Lot | Qty |");
+    const hasSeparator = truncated.includes("|---|--:|");
+    expect(hasHeader).toBe(hasSeparator);
   });
 
   it("returns an empty state when there are no visible messages", async () => {
@@ -168,6 +217,7 @@ describe("bot/commands/last", () => {
     const replyMock = vi.fn().mockResolvedValue(undefined);
     const ctx = {
       chat: { id: 42, type: "private" },
+      api: { sendMessage: vi.fn().mockResolvedValue(undefined) },
       message: { text: "/last" },
       reply: replyMock,
     } as unknown as Context;
