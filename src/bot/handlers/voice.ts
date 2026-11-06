@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import type { Context } from "grammy";
 import { config } from "../../config.js";
 import { isSttConfigured, transcribeAudio, type SttResult } from "../../stt/client.js";
+import { ensureSupportedAudioFilename } from "../../stt/audio-format.js";
 import { processUserPrompt, type ProcessPromptDeps } from "./prompt.js";
 import {
   downloadTelegramFile,
@@ -87,13 +88,8 @@ async function downloadVoiceFile(
   try {
     const downloaded = await downloadTelegramFile(ctx.api, fileId);
 
-    let filename = downloaded.fileName;
-    if (filename.endsWith(".oga")) {
-      filename = filename.slice(0, -4) + ".ogg";
-    }
-
-    logger.debug(`[Voice] Downloaded file: ${filename} (${downloaded.fileSize} bytes)`);
-    return { localPath: downloaded.localPath, fileName: filename, fileSize: downloaded.fileSize };
+    logger.debug(`[Voice] Downloaded file: ${downloaded.fileName} (${downloaded.fileSize} bytes)`);
+    return downloaded;
   } catch (err) {
     logger.error("[Voice] Error downloading file from Telegram:", err);
     return null;
@@ -161,8 +157,16 @@ export async function handleVoiceMessage(ctx: Context, deps: VoiceMessageDeps): 
     try {
       const audioBuffer = await fs.readFile(fileData.localPath);
 
+      // Whisper-compatible APIs validate the *extension* of the uploaded
+      // filename. Telegram reports `.oga` (not accepted) and sometimes no
+      // extension at all, so derive one from the audio bytes before sending.
+      const filename = ensureSupportedAudioFilename(fileData.fileName, audioBuffer);
+      if (filename !== fileData.fileName) {
+        logger.debug(`[Voice] Renamed audio for STT: ${fileData.fileName} -> ${filename}`);
+      }
+
       // Transcribe the audio
-      const result = await transcribe(audioBuffer, fileData.fileName);
+      const result = await transcribe(audioBuffer, filename);
 
       const recognizedText = result.text.trim();
       if (!recognizedText) {

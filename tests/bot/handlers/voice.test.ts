@@ -127,6 +127,27 @@ describe("bot/handlers/voice", () => {
     expect(processPromptMock).not.toHaveBeenCalled();
   });
 
+  it("gives extension-less Telegram voice files a supported STT extension", async () => {
+    const { handleVoiceMessage } = await loadVoiceModule();
+    const { ctx } = createVoiceContext();
+    const { deps, transcribeMock } = createVoiceDeps();
+
+    deps.downloadTelegramFile = vi.fn().mockImplementation(async () => {
+      const localPath = path.join(
+        os.tmpdir(),
+        `voice-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      );
+      // Telegram sometimes reports voice messages without any extension; the
+      // bytes are Ogg/Opus, which the STT API only accepts as `.ogg`.
+      await fs.writeFile(localPath, Buffer.concat([Buffer.from("OggS", "ascii"), Buffer.alloc(8)]));
+      return { localPath, fileName: "file_457", fileSize: 12 };
+    });
+
+    await handleVoiceMessage(ctx, deps);
+
+    expect(transcribeMock).toHaveBeenCalledWith(expect.any(Buffer), "file_457.ogg");
+  });
+
   it("adds STT note to the prompt when configured", async () => {
     vi.stubEnv("STT_NOTE_PROMPT", "Infer the intended meaning from context.");
 
