@@ -80,6 +80,7 @@ import { editBotRenderedPart, editBotText } from "./utils/telegram-text.js";
 import { sendBotRenderedPart, sendBotText } from "./utils/telegram-text.js";
 import {
   getTelegramRetryAfterMs,
+  isTelegramMessageGoneError,
   isTelegramMessageNotModifiedError,
   retryOnTelegramRateLimit,
 } from "./utils/send-with-markdown-fallback.js";
@@ -336,12 +337,29 @@ async function finalizeSessionDelivery(
       return false;
     }
 
-    await liveStream.cleanupAfterFinalDelivery(sessionId);
+    // The answer is already delivered at this point. Cleanup only removes
+    // transient stream messages and refreshes the pin, so a failure here must
+    // not fail the final delivery: doing so left the pending completion in the
+    // coordinator, and the next prompt re-delivered the same answer (duplicate)
+    // while the prompt handler surfaced a generic error.
+    try {
+      await liveStream.cleanupAfterFinalDelivery(sessionId);
+    } catch (error) {
+      logger.warn("[Bot] Post-delivery cleanup failed; answer was already delivered", {
+        sessionId,
+        error,
+      });
+    }
 
     const target = getTargetBySessionId(sessionId);
     if (target && pinnedMessageManager.isInitialized(target.scopeKey)) {
       syncKeyboardContextFromPinnedState(target.scopeKey);
-      await pinnedMessageManager.flush(target.scopeKey);
+      await pinnedMessageManager.flush(target.scopeKey).catch((error) => {
+        logger.warn("[Bot] Failed to flush pinned message after delivery", {
+          sessionId,
+          error,
+        });
+      });
     }
   } finally {
     if (deliveryComplete) {
@@ -831,7 +849,22 @@ async function deleteSessionMessage(sessionId: string, messageId: number): Promi
     return;
   }
 
-  await activeBot.api.deleteMessage(target.chatId, messageId);
+  try {
+    await activeBot.api.deleteMessage(target.chatId, messageId);
+  } catch (error) {
+    // Deleting an already-deleted message is a success for our purposes. The
+    // message id may have been archived twice or removed by the user/Telegram,
+    // and letting this throw used to poison the whole final-delivery path.
+    if (isTelegramMessageGoneError(error)) {
+      logger.debug("[Bot] Skipping delete of an already-gone message", {
+        sessionId,
+        messageId,
+      });
+      return;
+    }
+
+    throw error;
+  }
 }
 
 async function sendSessionDocumentMessage(

@@ -374,6 +374,31 @@ describe("bot/streaming/live-stream", () => {
     expect(editText).not.toHaveBeenCalled();
   });
 
+  it("survives a failed transient delete and does not retry it on the next cleanup", async () => {
+    vi.useFakeTimers();
+
+    const sendText = vi.fn().mockResolvedValue(83);
+    const editText = vi.fn().mockResolvedValue(undefined);
+    const deleteText = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Bad Request: message to delete not found"))
+      .mockResolvedValue(undefined);
+    const stream = new LiveStream({ sendText, editText, deleteText, throttleMs: 50 });
+
+    await stream.updateAssistant("s1", "m1", "Final answer");
+    await vi.advanceTimersByTimeAsync(50);
+
+    // Cleanup must not reject: the answer is already delivered.
+    await expect(stream.cleanupAfterFinalDelivery("s1")).resolves.toBeUndefined();
+
+    // A second cleanup (e.g. a new prompt arriving before state reset) must not
+    // replay the dead message id.
+    await stream.cleanupAfterFinalDelivery("s1");
+
+    expect(deleteText).toHaveBeenCalledTimes(1);
+    expect(deleteText).toHaveBeenCalledWith("s1", 83);
+  });
+
   it("deletes rolled assistant-only stream messages during final cleanup", async () => {
     vi.useFakeTimers();
 

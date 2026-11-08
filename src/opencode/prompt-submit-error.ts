@@ -112,6 +112,20 @@ function looksMissingSessionText(text: string): boolean {
 
 export type PromptSubmitErrorType = "busy" | "session_not_found" | "other";
 
+/**
+ * Concise, user-facing description of a prompt submission failure. Prefers the
+ * message/description fields over a raw stack so the Telegram reply says what
+ * actually failed instead of "something went wrong".
+ */
+export function describePromptSubmitError(error: unknown, maxLength = 600): string {
+  const text = collectErrorTexts(error).replace(/\s+/g, " ").trim();
+  if (!text) {
+    return "unknown error";
+  }
+
+  return text.length > maxLength ? `${text.slice(0, Math.max(0, maxLength - 3))}...` : text;
+}
+
 export function classifyPromptSubmitError(error: unknown): PromptSubmitErrorType {
   const statusCode = readStatusCode(error);
   const text = collectErrorTexts(error);

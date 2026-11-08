@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { classifyPromptSubmitError } from "../../src/opencode/prompt-submit-error.js";
+import {
+  classifyPromptSubmitError,
+  describePromptSubmitError,
+} from "../../src/opencode/prompt-submit-error.js";
 
 describe("opencode/prompt-submit-error", () => {
   it("classifies 409 responses as busy", () => {
@@ -28,5 +31,17 @@ describe("opencode/prompt-submit-error", () => {
     const result = classifyPromptSubmitError(new Error("socket hang up"));
 
     expect(result).toBe("other");
+  });
+
+  it("describes the actual failure instead of a generic message", () => {
+    expect(describePromptSubmitError(new Error("socket hang up"))).toBe("socket hang up");
+    expect(
+      describePromptSubmitError({
+        data: {
+          message: "Provider refused the request",
+        },
+      }),
+    ).toBe("Provider refused the request");
+    expect(describePromptSubmitError(null)).toBe("unknown error");
   });
 });

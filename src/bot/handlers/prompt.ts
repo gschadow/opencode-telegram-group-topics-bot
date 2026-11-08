@@ -2,7 +2,7 @@ import { access } from "node:fs/promises";
 import { Bot, Context } from "grammy";
 import type { FilePartInput, TextPartInput } from "../../opencode/v1-types.js";
 import { opencodeClient, sessionCreateInDirectory } from "../../opencode/client.js";
-import { classifyPromptSubmitError } from "../../opencode/prompt-submit-error.js";
+import { classifyPromptSubmitError, describePromptSubmitError } from "../../opencode/prompt-submit-error.js";
 import { clearSession, getCurrentSession, setCurrentSession } from "../../session/manager.js";
 import { ingestSessionInfoForCache } from "../../session/cache-manager.js";
 import { getCurrentProject } from "../../settings/manager.js";
@@ -17,7 +17,7 @@ import { summaryAggregator } from "../../summary/aggregator.js";
 import { interactionManager } from "../../interaction/manager.js";
 import { clearAllInteractionState } from "../../interaction/cleanup.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
-import { formatErrorDetails } from "../../utils/error-format.js";
+import { formatErrorDetails, formatErrorSummary } from "../../utils/error-format.js";
 import { logger } from "../../utils/logger.js";
 import { t } from "../../i18n/index.js";
 import {
@@ -172,6 +172,7 @@ function submitPromptRequest(
       }
 
       const details = formatErrorDetails(error, 6000);
+      const summary = describePromptSubmitError(error);
       const errorType = classifyPromptSubmitError(error);
       logger.error("[Bot] OpenCode API returned an error for session.promptAsync", promptErrorLogContext);
       logger.error("[Bot] session.promptAsync error details:", details);
@@ -185,13 +186,14 @@ function submitPromptRequest(
       assistantRunState.clearRun(sessionId, "prompt_submit_error");
 
       void bot.api
-        .sendMessage(chatId, t(errorMessageKey), {
+        .sendMessage(chatId, t(errorMessageKey, { details: summary }), {
           ...getThreadSendOptions(threadId),
         })
         .catch(() => {});
     },
     onError: (error) => {
       const details = formatErrorDetails(error, 6000);
+      const summary = describePromptSubmitError(error);
       const errorType = classifyPromptSubmitError(error);
       logger.error("[Bot] session.promptAsync background task failed", promptErrorLogContext);
       logger.error("[Bot] session.promptAsync background failure details:", details);
@@ -206,7 +208,7 @@ function submitPromptRequest(
       assistantRunState.clearRun(sessionId, "prompt_submit_background_error");
 
       void bot.api
-        .sendMessage(chatId, t(errorMessageKey), {
+        .sendMessage(chatId, t(errorMessageKey, { details: summary }), {
           ...getThreadSendOptions(threadId),
         })
         .catch(() => {});
@@ -437,11 +439,13 @@ export async function processUserPrompt(
 
     return true;
   } catch (err) {
+    const summary = formatErrorSummary(err, 800);
     logger.error("Error in prompt handler:", err);
+    logger.error("[Bot] Prompt handler failure summary:", summary);
     if (interactionManager.getSnapshot(scopeKey)) {
       clearAllInteractionState(INTERACTION_CLEAR_REASON.MESSAGE_HANDLER_ERROR, scopeKey);
     }
-    await ctx.reply(t("error.generic"));
+    await ctx.reply(t("error.generic", { details: summary }));
     return false;
   }
 }

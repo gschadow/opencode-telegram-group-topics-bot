@@ -3,6 +3,7 @@ import {
   editMessageWithMarkdownFallback,
   getTelegramRetryAfterMs,
   isTelegramMarkdownParseError,
+  isTelegramMessageGoneError,
   isTelegramMessageNotModifiedError,
   isTelegramMessageTooLongError,
   retryOnTelegramRateLimit,
@@ -241,6 +242,21 @@ describe("bot/utils/send-with-markdown-fallback", () => {
       ),
     ).toBe(true);
     expect(isTelegramMessageNotModifiedError(new Error("network timeout"))).toBe(false);
+  });
+
+  it("detects Telegram already-gone message errors", () => {
+    expect(
+      isTelegramMessageGoneError(
+        new Error("Call to 'deleteMessage' failed! (400: Bad Request: message to delete not found)"),
+      ),
+    ).toBe(true);
+    expect(
+      isTelegramMessageGoneError({
+        error_code: 400,
+        description: "Bad Request: message can't be deleted for everyone",
+      }),
+    ).toBe(true);
+    expect(isTelegramMessageGoneError(new Error("network timeout"))).toBe(false);
   });
 
   it("extracts Telegram retry_after values", () => {

@@ -632,6 +632,27 @@ export class LiveStream {
     });
   }
 
+  /**
+   * Deletes a transient stream message, tolerating failures. Cleanup runs after
+   * the answer is already delivered, so a delete error must never abort the
+   * cleanup or leave archived ids behind for the next turn to retry forever.
+   */
+  private async deleteTransientMessage(sessionId: string, messageId: number): Promise<void> {
+    if (!this.deleteText) {
+      return;
+    }
+
+    try {
+      await this.deleteText(sessionId, messageId);
+    } catch (error) {
+      logger.warn("[LiveStream] Failed to delete transient message; continuing", {
+        sessionId,
+        messageId,
+        error,
+      });
+    }
+  }
+
   async cleanupAfterFinalDelivery(sessionId: string): Promise<void> {
     const state = this.states.get(sessionId);
     if (!state) {
@@ -655,19 +676,15 @@ export class LiveStream {
       }
 
       if (latestState.messageId === null) {
-        if (this.deleteText) {
-          for (const archivedMessageId of latestState.assistant.archivedMessageIds) {
-            await this.deleteText(sessionId, archivedMessageId);
-          }
+        for (const archivedMessageId of latestState.assistant.archivedMessageIds) {
+          await this.deleteTransientMessage(sessionId, archivedMessageId);
         }
         this.resetTurnState(latestState, latestState.assistant.replaySuppressionPrefix);
         return;
       }
 
-      if (this.deleteText) {
-        for (const archivedMessageId of latestState.assistant.archivedMessageIds) {
-          await this.deleteText(sessionId, archivedMessageId);
-        }
+      for (const archivedMessageId of latestState.assistant.archivedMessageIds) {
+        await this.deleteTransientMessage(sessionId, archivedMessageId);
       }
       latestState.assistant.archivedMessageIds = [];
 
@@ -680,9 +697,7 @@ export class LiveStream {
       const remainingText = renderAndConvertEntries(remainingEntries);
 
       if (!remainingText) {
-        if (this.deleteText) {
-          await this.deleteText(sessionId, latestState.messageId);
-        }
+        await this.deleteTransientMessage(sessionId, latestState.messageId);
         this.resetTurnState(latestState, latestState.assistant.replaySuppressionPrefix);
         return;
       }

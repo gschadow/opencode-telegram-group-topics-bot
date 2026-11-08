@@ -31,7 +31,7 @@ export const es: I18nDictionary = {
   "error.load_models": "❌ No se pudo cargar la lista de modelos",
   "error.load_variants": "❌ No se pudo cargar la lista de variantes",
   "error.context_button": "❌ No se pudo procesar el botón de contexto",
-  "error.generic": "🔴 Algo salió mal.",
+  "error.generic": "🔴 Algo salió mal.\n\nDetalles: {details}",
 
   "interaction.blocked.expired": "⚠️ Esta interacción ha expirado. Por favor, iníciala de nuevo.",
   "interaction.blocked.expected_callback":
@@ -79,7 +79,7 @@ export const es: I18nDictionary = {
   "bot.session_reset_project_mismatch":
     "⚠️ La sesión activa no coincide con el proyecto seleccionado, así que se reinició. Usa /sessions para elegir una o /new para crear una nueva.",
   "bot.prompt_send_error":
-    "⚠️ No pude entregar este mensaje a OpenCode.\n\nCausa probable: un problema temporal de conexión entre el bot y el servidor OpenCode.\nQué hacer: envía el mensaje otra vez. Si sigue pasando, ejecuta /status y verifica que OpenCode esté accesible.",
+    "⚠️ No pude entregar este mensaje a OpenCode.\n\nError: {details}\n\nCausa probable: un problema temporal de conexión entre el bot y el servidor OpenCode.\nQué hacer: envía el mensaje otra vez. Si sigue pasando, ejecuta /status y verifica que OpenCode esté accesible.",
   "bot.prompt_send_error_session_not_found":
     "⚠️ No pude entregar este mensaje porque la sesión activa ya no está disponible.\n\nPor qué pasó: la sesión pudo haberse reiniciado, cambiado o eliminado.\nQué hacer: selecciona una sesión con /sessions o crea una nueva con /new, y vuelve a enviar el mensaje.",
   "bot.session_error": "🔴 OpenCode devolvió un error: {message}",

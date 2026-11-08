@@ -58,6 +58,13 @@ const MARKDOWN_V2_ESCAPED_CHAR = /\\([_\*\[\]\(\)~`>#+\-=|{}.!\\])/g;
 
 const MESSAGE_NOT_MODIFIED_MARKER = "message is not modified";
 const MESSAGE_TOO_LONG_MARKERS = ["message is too long", "too long"];
+const MESSAGE_GONE_MARKERS = [
+  "message to delete not found",
+  "message to edit not found",
+  "message not found",
+  "message can't be deleted",
+  "message_id_invalid",
+];
 
 export function escapeTelegramMarkdownV2(text: string): string {
   let result = "";
@@ -164,6 +171,20 @@ export function isTelegramMessageNotModifiedError(error: unknown): boolean {
   }
 
   return errorText.includes(MESSAGE_NOT_MODIFIED_MARKER);
+}
+
+/**
+ * True when Telegram reports that the target message no longer exists (already
+ * deleted by us, by the user, or by Telegram). Deleting such a message is
+ * idempotent from our point of view: the desired end state is reached.
+ */
+export function isTelegramMessageGoneError(error: unknown): boolean {
+  const errorText = getErrorText(error);
+  if (!errorText) {
+    return false;
+  }
+
+  return MESSAGE_GONE_MARKERS.some((marker) => errorText.includes(marker));
 }
 
 export function isTelegramMessageTooLongError(error: unknown): boolean {
