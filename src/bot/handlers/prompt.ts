@@ -11,6 +11,7 @@ import { getStoredAgent, resolveProjectAgent } from "../../agent/manager.js";
 import { readSessionModel, readSessionAgent } from "../../model/session-state.js";
 import { formatVariantForButton } from "../../variant/manager.js";
 import { createMainKeyboard } from "../utils/keyboard.js";
+import { getGroupDefaultModelForScope } from "../utils/group-default-model.js";
 import { keyboardManager } from "../../keyboard/manager.js";
 import { pinnedMessageManager } from "../../pinned/manager.js";
 import { summaryAggregator } from "../../summary/aggregator.js";
@@ -319,7 +320,10 @@ export async function processUserPrompt(
 
     await ctx.reply(t("bot.creating_session"));
 
-    const { data: session, error } = await sessionCreateInDirectory(currentProject.worktree);
+    const groupModel = getGroupDefaultModelForScope(scopeKey);
+    const { data: session, error } = groupModel
+      ? await sessionCreateInDirectory(currentProject.worktree, { model: groupModel })
+      : await sessionCreateInDirectory(currentProject.worktree);
 
     if (error || !session) {
       await ctx.reply(t("bot.create_session_error"));

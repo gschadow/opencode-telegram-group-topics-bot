@@ -334,6 +334,10 @@ export const es: I18nDictionary = {
   "model.menu.current": "Modelo actual: {name}\n\nSelecciona el modelo:",
   "model.menu.favorites_title": "⭐ Favoritos (Agrega modelos a favoritos en OpenCode CLI)",
   "model.menu.favorites_empty": "— Vacío.",
+  "model.pin.button": "📌 Fijar como predeterminado del grupo",
+  "model.pin.success": "Se fijó {model} para las nuevas sesiones de este grupo",
+  "model.pin.no_session": "No hay sesión actual: elige un modelo primero",
+  "model.pin.only_groups": "Solo los grupos pueden fijar un modelo predeterminado",
   "model.menu.recent_title": "🕘 Recientes",
   "model.menu.recent_empty": "— Vacío.",
   "model.menu.favorites_hint":

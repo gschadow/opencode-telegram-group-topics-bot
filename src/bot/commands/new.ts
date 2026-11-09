@@ -18,6 +18,7 @@ import { getStoredAgent, resolveProjectAgent } from "../../agent/manager.js";
 import { getStoredModel } from "../../model/manager.js";
 import { formatVariantForButton } from "../../variant/manager.js";
 import { createMainKeyboard } from "../utils/keyboard.js";
+import { getGroupDefaultModelForScope } from "../utils/group-default-model.js";
 import { logger } from "../../utils/logger.js";
 import { t } from "../../i18n/index.js";
 import { safeBackgroundTask } from "../../utils/safe-background-task.js";
@@ -167,7 +168,10 @@ export function createNewCommand(deps: NewCommandDeps) {
         forum: isGeneralForumScope(ctx),
       });
 
-      const { data: session, error } = await sessionCreateInDirectory(currentProject.worktree);
+      const groupModel = getGroupDefaultModelForScope(scopeKey);
+      const { data: session, error } = groupModel
+        ? await sessionCreateInDirectory(currentProject.worktree, { model: groupModel })
+        : await sessionCreateInDirectory(currentProject.worktree);
 
       if (error || !session) {
         await ctx.reply(t("new.create_error"));

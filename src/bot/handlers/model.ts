@@ -16,6 +16,7 @@ import { logger } from "../../utils/logger.js";
 import { config } from "../../config.js";
 import { createMainKeyboard } from "../utils/keyboard.js";
 import { getStoredAgent, resolveProjectAgent } from "../../agent/manager.js";
+import { setGroupDefaultModel } from "../../settings/manager.js";
 import { pinnedMessageManager } from "../../pinned/manager.js";
 import { keyboardManager } from "../../keyboard/manager.js";
 import {
@@ -38,6 +39,7 @@ const MODEL_PICK_CALLBACK_PREFIX = "model:pick:";
 const MODEL_BROWSE_CALLBACK = "model:browse";
 const MODEL_FAVORITES_CALLBACK = "model:favorites";
 const MODEL_CLEAR_FILTER_CALLBACK = "model:clear-filter";
+const MODEL_PIN_CALLBACK = "model:pin";
 const MODEL_FILTER_METADATA_KEY = "modelFilter";
 const MODEL_CHOICES_METADATA_KEY = "modelChoices";
 const MAX_INLINE_BUTTON_LABEL_LENGTH = 64;
@@ -498,6 +500,13 @@ async function showFavoritesMenu(ctx: Context): Promise<void> {
     const currentModel = (await readScopeSessionModel(scopeKey)) ?? undefined;
     const { text, keyboard, choices } = await buildFavoritesMenuView(currentModel);
 
+    // Pin the session's current model as the group default for NEW sessions.
+    // This never changes the current session's model.
+    const scope = getScopeFromKey(scopeKey);
+    if (currentModel && scope && scope.context !== SCOPE_CONTEXT.DM) {
+      keyboard.row().text(t("model.pin.button"), MODEL_PIN_CALLBACK);
+    }
+
     appendInlineMenuCancelButton(keyboard, "model");
 
     setActiveModelMenuState(ctx, { choices, filter: getActiveModelFilter(ctx) });
@@ -508,6 +517,35 @@ async function showFavoritesMenu(ctx: Context): Promise<void> {
     logger.error("[ModelHandler] Error showing favorites menu:", err);
     await ctx.answerCallbackQuery({ text: t("model.menu.error") }).catch(() => {});
   }
+}
+
+/**
+ * Store the session's current model as the group's preferred model for new
+ * sessions. Deliberately does not touch the current session: a session keeps
+ * its model until the user changes it.
+ */
+async function handlePinGroupDefault(ctx: Context, scopeKey: string): Promise<void> {
+  const scope = getScopeFromKey(scopeKey);
+  if (!scope || scope.context === SCOPE_CONTEXT.DM) {
+    await ctx.answerCallbackQuery({ text: t("model.pin.only_groups"), show_alert: true }).catch(() => {});
+    return;
+  }
+
+  const model = await readScopeSessionModel(scopeKey);
+  if (!model) {
+    await ctx.answerCallbackQuery({ text: t("model.pin.no_session"), show_alert: true }).catch(() => {});
+    return;
+  }
+
+  setGroupDefaultModel(scope.chatId, model);
+  logger.info(
+    `[ModelHandler] Pinned ${model.providerID}/${model.modelID} as the default for new sessions in chat ${scope.chatId}`,
+  );
+  await ctx
+    .answerCallbackQuery({
+      text: t("model.pin.success", { model: `${model.providerID}/${model.modelID}` }),
+    })
+    .catch(() => {});
 }
 
 function buildModelSelectionMenuText(modelLists: ModelSelectionLists): string {
@@ -572,6 +610,11 @@ export async function handleModelSelect(ctx: Context): Promise<boolean> {
 
     if (callbackQuery.data === MODEL_FAVORITES_CALLBACK) {
       await showFavoritesMenu(ctx);
+      return true;
+    }
+
+    if (callbackQuery.data === MODEL_PIN_CALLBACK) {
+      await handlePinGroupDefault(ctx, scopeKey);
       return true;
     }
 

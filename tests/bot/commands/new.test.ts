@@ -37,6 +37,8 @@ const mocked = vi.hoisted(() => ({
   }),
   safeBackgroundTaskMock: vi.fn(),
   getScopeFromContextMock: vi.fn(),
+  getScopeFromKeyMock: vi.fn(() => null),
+  getGroupDefaultModelMock: vi.fn(() => undefined),
   isTopicScopeMock: vi.fn(() => false),
   createScopeKeyFromParamsMock: vi.fn(() => "chat:123:thread:777"),
   getThreadSendOptionsMock: vi.fn((threadId: number | null) =>
@@ -76,6 +78,7 @@ vi.mock("../../../src/settings/manager.js", () => ({
     ACTIVE: "active",
   },
   getCurrentProject: mocked.getCurrentProjectMock,
+  getGroupDefaultModel: mocked.getGroupDefaultModelMock,
   setCurrentProject: mocked.setCurrentProjectMock,
   setCurrentAgent: mocked.setCurrentAgentMock,
   setCurrentModel: mocked.setCurrentModelMock,
@@ -144,6 +147,7 @@ vi.mock("../../../src/bot/scope.js", () => ({
   },
   createScopeKeyFromParams: mocked.createScopeKeyFromParamsMock,
   getScopeFromContext: mocked.getScopeFromContextMock,
+  getScopeFromKey: mocked.getScopeFromKeyMock,
   getThreadSendOptions: mocked.getThreadSendOptionsMock,
   isTopicScope: mocked.isTopicScopeMock,
 }));

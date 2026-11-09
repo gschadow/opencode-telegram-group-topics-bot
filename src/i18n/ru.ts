@@ -325,6 +325,10 @@ export const ru: I18nDictionary = {
   "model.menu.current": "Текущая модель: {name}\n\nВыберите модель:",
   "model.menu.favorites_title": "⭐ Избранное (Добавляйте модели в избранное через OpenCode CLI)",
   "model.menu.favorites_empty": "— Список пуст.",
+  "model.pin.button": "📌 Закрепить как модель группы",
+  "model.pin.success": "{model} закреплена для новых сеансов в этой группе",
+  "model.pin.no_session": "Нет текущего сеанса — сначала выберите модель",
+  "model.pin.only_groups": "Закрепить модель по умолчанию можно только в группах",
   "model.menu.recent_title": "🕘 Недавние",
   "model.menu.recent_empty": "— Список пуст.",
   "model.menu.favorites_hint":

@@ -88,6 +88,13 @@ export interface Settings {
   global?: ScopeState;
   dmScopes?: Record<string, ScopeState>;
   groups?: Record<string, GroupSettings>;
+  /**
+   * Preferred model for NEW sessions created in a Telegram group (keyed by chat
+   * id). It is only consulted at session creation — an existing session's
+   * model is never changed by it. Priority at creation: this pin, then the
+   * project's opencode.json, then the global default.
+   */
+  groupDefaultModels?: Record<string, ModelInfo>;
   scheduledTasks?: ScheduledTask[];
   scheduledTaskTopics?: ScheduledTaskTopicBinding[];
   serverProcess?: ServerProcessInfo;
@@ -325,6 +332,24 @@ function sanitizeModelInfo(value: unknown): ModelInfo | undefined {
     modelID,
     variant: typeof value.variant === "string" ? value.variant : undefined,
   };
+}
+
+function sanitizeGroupDefaultModels(value: unknown): Record<string, ModelInfo> | undefined {
+  if (!isObject(value)) {
+    return undefined;
+  }
+
+  const entries = Object.entries(value)
+    .map(([chatId, model]) => {
+      const sanitized = sanitizeModelInfo(model);
+      if (!sanitized || !/^-?\d+$/.test(chatId)) {
+        return null;
+      }
+      return [chatId, sanitized] as const;
+    })
+    .filter((entry): entry is readonly [string, ModelInfo] => entry !== null);
+
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
 function sanitizeServerProcessInfo(value: unknown): ServerProcessInfo | undefined {
@@ -811,6 +836,7 @@ function sanitizeSettingsV2(value: unknown): Settings {
     global,
     dmScopes: dmScopes && Object.keys(dmScopes).length > 0 ? dmScopes : undefined,
     groups: groups && Object.keys(groups).length > 0 ? groups : undefined,
+    groupDefaultModels: sanitizeGroupDefaultModels(value.groupDefaultModels),
     scheduledTasks: sanitizeScheduledTasks(value.scheduledTasks),
     scheduledTaskTopics: sanitizeScheduledTaskTopics(value.scheduledTaskTopics),
     serverProcess: sanitizeServerProcessInfo(value.serverProcess),
@@ -1321,6 +1347,38 @@ export function setCurrentModel(modelInfo: ModelInfo, scopeKey: string = GLOBAL_
 
 export function clearCurrentModel(scopeKey: string = GLOBAL_SCOPE_KEY): void {
   updateScopeState(scopeKey, "model", undefined);
+}
+
+/**
+ * Preferred model for new sessions created in a Telegram group.
+ * Applies at session creation only; never rewrites an existing session's model.
+ */
+export function getGroupDefaultModel(chatId: number): ModelInfo | undefined {
+  const model = currentSettings.groupDefaultModels?.[String(chatId)];
+  return model ? cloneModelInfo(model) : undefined;
+}
+
+export function setGroupDefaultModel(chatId: number, modelInfo: ModelInfo): void {
+  if (!guardWritableSettings(`group default model for ${chatId}`)) {
+    return;
+  }
+  currentSettings.groupDefaultModels ??= {};
+  currentSettings.groupDefaultModels[String(chatId)] = cloneModelInfo(modelInfo);
+  void writeSettingsFile(currentSettings);
+}
+
+export function clearGroupDefaultModel(chatId: number): void {
+  if (!guardWritableSettings(`group default model for ${chatId}`)) {
+    return;
+  }
+  if (!currentSettings.groupDefaultModels) {
+    return;
+  }
+  delete currentSettings.groupDefaultModels[String(chatId)];
+  if (Object.keys(currentSettings.groupDefaultModels).length === 0) {
+    delete currentSettings.groupDefaultModels;
+  }
+  void writeSettingsFile(currentSettings);
 }
 
 export function getScopedPinnedMessageId(scopeKey: string): number | undefined {

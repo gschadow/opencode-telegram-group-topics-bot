@@ -427,6 +427,11 @@ export type SessionCreateInput = {
   title?: string;
   parentID?: string;
   permission?: Array<{ permission: string; pattern: string; action: "allow" | "deny" | "ask" }>;
+  /**
+   * Model bound to the new session at creation. Used for a Telegram group's
+   * preferred model; existing sessions are never touched.
+   */
+  model?: { providerID: string; modelID: string; variant?: string };
 };
 
 export type SessionListInput = {
@@ -575,6 +580,13 @@ export const opencodeClient = {
           title: input.title,
           parentID: input.parentID,
           permissions: permissionRulesToV2(input.permission),
+          model: input.model
+            ? {
+                id: input.model.modelID,
+                providerID: input.model.providerID,
+                ...(input.model.variant ? { variant: input.model.variant } : {}),
+              }
+            : undefined,
           location: input.directory ? { directory: input.directory } : undefined,
         });
         return adaptSession(response);

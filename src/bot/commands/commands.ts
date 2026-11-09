@@ -23,6 +23,7 @@ import {
   getThreadSendOptions,
 } from "../scope.js";
 import { BOT_I18N_KEY, CHAT_TYPE, TELEGRAM_CHAT_FIELD } from "../constants.js";
+import { getGroupDefaultModelForScope } from "../utils/group-default-model.js";
 
 const COMMANDS_CALLBACK_PREFIX = "commands:";
 const COMMANDS_CALLBACK_SELECT_PREFIX = `${COMMANDS_CALLBACK_PREFIX}select:`;
@@ -378,9 +379,10 @@ async function ensureSessionForProject(
 
   await ctx.reply(t("bot.creating_session"), getThreadSendOptions(threadId));
 
-  const { data: session, error } = await opencodeClient.session.create({
-    directory: projectDirectory,
-  });
+  const groupModel = getGroupDefaultModelForScope(scopeKey);
+  const { data: session, error } = groupModel
+    ? await opencodeClient.session.create({ directory: projectDirectory, model: groupModel })
+    : await opencodeClient.session.create({ directory: projectDirectory });
 
   if (error || !session) {
     await ctx.reply(t("bot.create_session_error"), getThreadSendOptions(threadId));

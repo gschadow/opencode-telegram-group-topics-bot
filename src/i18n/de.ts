@@ -336,6 +336,10 @@ export const de: I18nDictionary = {
   "model.menu.favorites_title":
     "⭐ Favoriten (Füge Modelle in OpenCode CLI zu den Favoriten hinzu)",
   "model.menu.favorites_empty": "— Leer.",
+  "model.pin.button": "📌 Als Gruppen-Standard festlegen",
+  "model.pin.success": "„{model}“ als Standard für neue Sitzungen in dieser Gruppe festgelegt",
+  "model.pin.no_session": "Keine aktuelle Sitzung — wähle zuerst ein Modell",
+  "model.pin.only_groups": "Nur Gruppen können ein Standardmodell festlegen",
   "model.menu.recent_title": "🕘 Zuletzt verwendet",
   "model.menu.recent_empty": "— Leer.",
   "model.menu.favorites_hint":

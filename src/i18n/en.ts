@@ -378,6 +378,10 @@ export const en = {
   "model.menu.current": "Current model: {name}\n\nSelect model:",
   "model.menu.favorites_title": "⭐ Favorites (Add models to favorites in OpenCode CLI)",
   "model.menu.favorites_empty": "— Empty.",
+  "model.pin.button": "📌 Pin as group default",
+  "model.pin.success": "Pinned {model} for new sessions in this group",
+  "model.pin.no_session": "No current session — select a model first",
+  "model.pin.only_groups": "Only groups can pin a default model",
   "model.menu.recent_title": "🕘 Recent",
   "model.menu.recent_empty": "— Empty.",
   "model.menu.favorites_hint":
