@@ -47,12 +47,7 @@ import { getTopicBindingBySessionId, registerTopicSessionBinding } from "../../t
 import { TOPIC_COLORS } from "../../topic/colors.js";
 import { formatTopicTitle } from "../../topic/title-format.js";
 import { buildTopicThreadLink } from "../utils/topic-link.js";
-import {
-  loadLastAssistantMessage,
-  loadLastVisibleTurn,
-  truncateText,
-  type SessionHistoryItem,
-} from "../../session/history.js";
+import { sendLastSessionMessage } from "./last-message.js";
 
 const SESSION_CALLBACK_PREFIX = "session:";
 const SESSION_PAGE_CALLBACK_PREFIX = "session:page:";
@@ -542,7 +537,6 @@ export async function handleSessionSelect(ctx: Context): Promise<boolean> {
             ctx.api,
             chatId,
             scope?.threadId ?? null,
-            null,
             session.title,
             session.id,
             currentProject.worktree,
@@ -575,52 +569,36 @@ export async function handleSessionSelect(ctx: Context): Promise<boolean> {
   return true;
 }
 
-type SessionPreviewItem = SessionHistoryItem;
-
-const PREVIEW_ITEM_MAX_LENGTH = 420;
-const TELEGRAM_MESSAGE_LIMIT = 4096;
-
-function formatHistoryLabel(item: SessionPreviewItem): string {
-  return item.role === "user" ? t("sessions.preview.you") : t("sessions.preview.agent");
-}
-
-function formatSessionResume(item: SessionPreviewItem | null, prefersAssistant: boolean): string {
-  if (!item) {
-    return t("sessions.preview.empty");
-  }
-
-  const title = prefersAssistant
-    ? t("sessions.resume.assistant_title")
-    : t("sessions.resume.last_turn_title");
-  const text = truncateText(item.text, PREVIEW_ITEM_MAX_LENGTH);
-  return truncateText(`${title}\n\n${formatHistoryLabel(item)} ${text}`, TELEGRAM_MESSAGE_LIMIT);
-}
-
+/**
+ * After switching into a session, replay its last visible turn at full length.
+ * This deliberately reuses the /last code path instead of a short preview: the
+ * usual reason for switching is that the answer arrived while a different
+ * session was in focus, so the user has never seen it. An abbreviated preview
+ * was useless and forced a manual /last every time.
+ */
 async function sendSessionPreview(
   api: Context["api"],
   chatId: number,
   threadId: number | null,
-  messageId: number | null,
   sessionTitle: string,
   sessionId: string,
   directory: string,
 ): Promise<void> {
-  const assistantItem = await loadLastAssistantMessage(sessionId, directory);
-  const fallbackItem = assistantItem ?? (await loadLastVisibleTurn(sessionId, directory));
-  const finalText = formatSessionResume(fallbackItem, Boolean(assistantItem));
-
-  if (messageId) {
-    try {
-      await api.editMessageText(chatId, messageId, finalText);
-      return;
-    } catch (err) {
-      logger.warn("[Sessions] Failed to edit preview message, sending new one:", err);
-    }
-  }
-
   try {
-    await api.sendMessage(chatId, finalText, getThreadSendOptions(threadId));
+    const result = await sendLastSessionMessage({
+      api,
+      chatId,
+      threadId,
+      sessionId,
+      sessionDirectory: directory,
+    });
+
+    if (result === "empty") {
+      await api.sendMessage(chatId, t("sessions.preview.empty"), getThreadSendOptions(threadId));
+    }
   } catch (err) {
     logger.error("[Sessions] Failed to send session preview message:", err);
   }
+
+  logger.debug(`[Sessions] Replayed last message for session ${sessionId} (${sessionTitle})`);
 }

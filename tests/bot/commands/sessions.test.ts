@@ -347,7 +347,7 @@ describe("bot/commands/sessions", () => {
     const allCalls = (ctx.api.sendMessage as ReturnType<typeof vi.fn>).mock.calls;
     const previewCall = allCalls[allCalls.length - 1];
     expect(previewCall?.[2]).toMatchObject({ message_thread_id: 777 });
-    expect(previewCall?.[1]).toContain(t("sessions.resume.assistant_title"));
+    expect(previewCall?.[1]).toContain(t("last.title"));
   });
 
   it("falls back to the last visible turn when no assistant reply exists", async () => {
@@ -391,7 +391,7 @@ describe("bot/commands/sessions", () => {
 
     const allCalls = (ctx.api.sendMessage as ReturnType<typeof vi.fn>).mock.calls;
     const previewCall = allCalls[allCalls.length - 1];
-    expect(previewCall?.[1]).toContain(t("sessions.resume.last_turn_title"));
+    expect(previewCall?.[1]).toContain(t("last.title"));
     expect(previewCall?.[1]).toContain("Latest user note");
   });
 
