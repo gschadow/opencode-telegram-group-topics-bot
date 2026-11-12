@@ -183,6 +183,23 @@ describe("bot/handlers/voice", () => {
     expect(sendMessageMock).not.toHaveBeenCalled();
   });
 
+  it("sends the transcription as a new message when the status message cannot be edited", async () => {
+    const { handleVoiceMessage } = await loadVoiceModule();
+    const { ctx, editMessageTextMock, sendMessageMock } = createVoiceContext();
+    const { deps, processPromptMock } = createVoiceDeps();
+
+    editMessageTextMock.mockRejectedValue(new Error("Bad Request: message can't be edited"));
+
+    await handleVoiceMessage(ctx, deps);
+
+    expect(sendMessageMock).toHaveBeenCalledWith(
+      777,
+      t("stt.recognized", { text: "run tests" }),
+      expect.anything(),
+    );
+    expect(processPromptMock).toHaveBeenCalledWith(ctx, "run tests", deps);
+  });
+
   it("splits a long transcription across messages instead of dropping it", async () => {
     const longText = Array.from(
       { length: 400 },

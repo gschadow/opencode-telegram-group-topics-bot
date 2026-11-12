@@ -14,6 +14,7 @@ import { logger } from "../../utils/logger.js";
 import { t } from "../../i18n/index.js";
 import { createPlainRenderedParts } from "../utils/assistant-rendering.js";
 import { getScopeFromContext, getThreadSendOptions } from "../scope.js";
+import { retryOnTelegramRateLimit } from "../utils/send-with-markdown-fallback.js";
 
 const TELEGRAM_MESSAGE_LIMIT = 4096;
 
@@ -24,6 +25,14 @@ const TELEGRAM_MESSAGE_LIMIT = 4096;
 function splitRecognizedText(recognizedText: string, prefixLength: number): string[] {
   const maxLength = Math.max(1, TELEGRAM_MESSAGE_LIMIT - prefixLength);
   return createPlainRenderedParts(recognizedText, maxLength).map((part) => part.text);
+}
+
+/**
+ * Returns the transcription split into Telegram-sized chunks, the first one
+ * carrying the "recognized" prefix.
+ */
+function recognizedChunks(recognizedText: string): string[] {
+  return splitRecognizedText(recognizedText, t("stt.recognized", { text: "" }).length);
 }
 
 /**
@@ -40,21 +49,40 @@ async function showRecognizedText(
   recognizedText: string,
 ): Promise<void> {
   const prefix = t("stt.recognized", { text: "" });
-  const chunks = splitRecognizedText(recognizedText, prefix.length);
-  const [firstChunk, ...remainingChunks] = chunks;
+  const [firstChunk, ...remainingChunks] = recognizedChunks(recognizedText);
 
-  await ctx.api.editMessageText(ctx.chat!.id, statusMessageId, `${prefix}${firstChunk}`);
+  await retryOnTelegramRateLimit(
+    () => ctx.api.editMessageText(ctx.chat!.id, statusMessageId, `${prefix}${firstChunk}`),
+    (retryAfterMs, attempt) => {
+      logger.info(
+        `[Voice] Telegram rate limit; retrying transcription display in ${retryAfterMs}ms`,
+        { attempt },
+      );
+    },
+  );
 
   if (remainingChunks.length === 0) {
     return;
   }
 
   logger.info("[Voice] Long transcription split into multiple messages", {
-    chunks: chunks.length,
+    chunks: remainingChunks.length + 1,
     characters: recognizedText.length,
   });
 
   const sendOptions = getThreadSendOptions(getScopeFromContext(ctx)?.threadId ?? null);
+  for (const chunk of remainingChunks) {
+    await ctx.api.sendMessage(ctx.chat!.id, chunk, sendOptions);
+  }
+}
+
+/** Sends the transcription as new messages, used when the status message cannot be edited. */
+async function sendRecognizedText(ctx: Context, recognizedText: string): Promise<void> {
+  const prefix = t("stt.recognized", { text: "" });
+  const [firstChunk, ...remainingChunks] = recognizedChunks(recognizedText);
+  const sendOptions = getThreadSendOptions(getScopeFromContext(ctx)?.threadId ?? null);
+
+  await ctx.api.sendMessage(ctx.chat!.id, `${prefix}${firstChunk}`, sendOptions);
   for (const chunk of remainingChunks) {
     await ctx.api.sendMessage(ctx.chat!.id, chunk, sendOptions);
   }
@@ -176,11 +204,16 @@ export async function handleVoiceMessage(ctx: Context, deps: VoiceMessageDeps): 
 
       // Show the full recognized text. Telegram rejects single messages over
       // 4096 characters, which used to drop long transcriptions silently, so
-      // long text is split across multiple messages.
+      // long text is split across multiple messages. When the status message
+      // cannot be edited (flood control, deleted message), the transcript is
+      // sent as a fresh message instead of being lost while the answer streams.
       try {
         await showRecognizedText(ctx, statusMessage.message_id, recognizedText);
       } catch (editError) {
-        logger.warn("[Voice] Failed to show recognized text:", editError);
+        logger.warn("[Voice] Could not edit status message with transcription; sending it as a new message", editError);
+        await sendRecognizedText(ctx, recognizedText).catch((sendError) => {
+          logger.error("[Voice] Failed to show recognized text at all", sendError);
+        });
       }
 
       logger.info(`[Voice] Transcribed audio: ${recognizedText.length} chars`);
