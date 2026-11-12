@@ -58,6 +58,14 @@ describe("bot/utils/markdown-to-telegram-html", () => {
     );
   });
 
+  it("renders a still-streaming thinking phase as a plain blockquote", () => {
+    // Telegram resets the expand state on every editMessageText, so text that is
+    // still growing must not be rendered as a collapsible quote.
+    expect(convertThinkingToTelegramHtml("thinking", { expandable: false })).toBe(
+      "<blockquote>thinking</blockquote>",
+    );
+  });
+
   it("escapes thinking text instead of parsing it as markdown", () => {
     expect(convertThinkingToTelegramHtml("1 < 2 & **not bold**")).toBe(
       "<blockquote expandable>1 &lt; 2 &amp; **not bold**</blockquote>",

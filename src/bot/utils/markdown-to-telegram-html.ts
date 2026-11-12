@@ -106,15 +106,28 @@ export function convertToTelegramHtml(markdown: string): string {
 }
 
 /**
- * Renders one thinking phase as an expandable blockquote: Telegram collapses it
- * to a few lines and expands it on tap, so lengthy reasoning no longer bloats
- * the chat while everything stays readable.
+ * Renders one thinking phase as a Telegram blockquote.
+ *
+ * Telegram keeps the collapsed/expanded state of `expandable` blockquotes only
+ * in the client's local rendering of a message version: there is no entity
+ * field for it, no API to set it and no update when the user taps. Every
+ * `editMessageText` therefore re-renders the bubble and collapses the quote
+ * again — and because the collapsed form is a few lines while the expanded one
+ * can cover several screens, that collapse also yanks the chat view up.
+ *
+ * So: text that is still being streamed must NOT be `expandable` (pass
+ * `expandable: false`), and the expandable form is only for the final, never
+ * edited again rendering of a reasoned block (the default).
  */
-export function convertThinkingToTelegramHtml(text: string): string {
+export function convertThinkingToTelegramHtml(
+  text: string,
+  options: { expandable?: boolean } = {},
+): string {
   const content = escapeTelegramHtml(text.trim());
   if (!content) {
     return "";
   }
 
-  return `<blockquote expandable>${content}</blockquote>`;
+  const attribute = options.expandable === false ? "" : " expandable";
+  return `<blockquote${attribute}>${content}</blockquote>`;
 }
