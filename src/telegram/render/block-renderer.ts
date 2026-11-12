@@ -457,15 +457,27 @@ export function renderTelegramBlock(
           .join("\n");
         return createRenderedBlock(block.type, mode, text, text);
       }
-      return renderLineSpecs(
-        block.type,
-        mode === "line-by-line" ? mode : mode,
-        buildBlockquoteLineSpecs(
-          mode === "simplified"
-            ? block.lines.map((line) => simplifyInlineNodes(line))
-            : block.lines,
-        ),
-      );
+      {
+        // Telegram has a real blockquote entity. Emitting the "> " marker as
+        // text on top of it shows the marker to the reader, so the entity gets
+        // the quote text alone and only the plain fallback keeps the markers.
+        const quoteLines =
+          mode === "simplified" ? block.lines.map((line) => simplifyInlineNodes(line)) : block.lines;
+        const quoteSpecs = quoteLines.flatMap((lineNodes) =>
+          splitInlineNodesByNewline(lineNodes).map((nodes) => ({ prefix: "", nodes })),
+        );
+        const rendered = renderLineSpecs(block.type, mode, quoteSpecs);
+        const quoteEntity: MessageEntity[] = rendered.text
+          ? [{ type: "blockquote", offset: 0, length: rendered.text.length }]
+          : [];
+        const fallbackText = buildBlockquoteLineSpecs(block.lines)
+          .map((line) => `${line.prefix}${line.nodes.map((node) => extractInlinePlainText([node])).join("")}`)
+          .join("\n");
+        return createRenderedBlock(block.type, mode, rendered.text, fallbackText, [
+          ...quoteEntity,
+          ...(rendered.entities ?? []),
+        ]);
+      }
     case "list":
       if (mode === "plain") {
         const text = buildListLineSpecs(block.ordered, block.items)

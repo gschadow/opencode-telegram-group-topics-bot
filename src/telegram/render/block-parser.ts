@@ -208,16 +208,29 @@ function parseHeadingBlock(node: Heading): TelegramBlock[] {
 function parseBlockquoteBlock(node: Blockquote): TelegramBlock[] {
   const lines: InlineNode[][] = [];
   for (const child of node.children) {
-    if (child.type !== "paragraph" && child.type !== "heading") {
+    if (child.type === "paragraph" || child.type === "heading") {
+      const inlines = parseInlineNodes(child.children);
+      if (!inlines) {
+        return createPlainBlock(extractBlockPlainText(node));
+      }
+
+      lines.push(inlines);
+      continue;
+    }
+
+    // Lists and other containers inside a quote must not cost the quote itself:
+    // keep their text as quote lines instead of degrading the whole block to a
+    // plain paragraph with literal "> " markers.
+    const plain = extractBlockPlainText(child);
+    if (!plain) {
       return createPlainBlock(extractBlockPlainText(node));
     }
 
-    const inlines = parseInlineNodes(child.children);
-    if (!inlines) {
-      return createPlainBlock(extractBlockPlainText(node));
+    for (const line of plain.split("\n")) {
+      if (line.trim()) {
+        lines.push([{ type: "text", text: line }]);
+      }
     }
-
-    lines.push(inlines);
   }
 
   return lines.length > 0 ? [{ type: "blockquote", lines }] : [];

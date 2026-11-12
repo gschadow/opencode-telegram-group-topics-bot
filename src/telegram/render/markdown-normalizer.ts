@@ -16,16 +16,18 @@ function isHorizontalRuleLine(line: string): boolean {
 }
 
 function isHeadingLine(line: string): boolean {
-  return /^\s{0,3}#{1,6}\s+\S/.test(line);
+  return /^\s{0,3}#{1,6}\s*\S/.test(line);
 }
 
 function normalizeHeadingLine(line: string): string {
-  const match = line.match(/^\s{0,3}#{1,6}\s+(.+?)\s*$/);
+  // Models routinely emit "###Heading" without the space; CommonMark rejects it
+  // and the hashes then reach the reader as literal text.
+  const match = line.match(/^\s{0,3}(#{1,6})\s*(.+?)\s*$/);
   if (!match) {
     return line;
   }
 
-  return `**${match[1]}**`;
+  return `**${match[2]}**`;
 }
 
 function normalizeChecklistLine(line: string): string | null {

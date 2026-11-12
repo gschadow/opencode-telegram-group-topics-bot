@@ -19,6 +19,7 @@ const SUPPORTED_ENTITY_TYPES = new Set<MessageEntity["type"]>([
   "spoiler",
   "code",
   "pre",
+  "blockquote",
   "text_link",
 ]);
 
@@ -177,8 +178,15 @@ function validateEntityPair(
   const styleAndLinkNestingAllowed =
     (left.type === "text_link" && isStyleEntity(right)) ||
     (right.type === "text_link" && isStyleEntity(left));
+  // A blockquote is a container: Telegram allows any inline formatting inside
+  // it, so a quote that spans the whole styled run is not an "overlap" problem.
+  const blockquoteContainer = left.type === "blockquote" || right.type === "blockquote";
 
-  if (!styleAndLinkNestingAllowed && !(isStyleEntity(left) && isStyleEntity(right))) {
+  if (
+    !styleAndLinkNestingAllowed &&
+    !(isStyleEntity(left) && isStyleEntity(right)) &&
+    !blockquoteContainer
+  ) {
     issues.push({
       code: "unsupported_overlap",
       message: `Unsupported overlap between ${left.type} and ${right.type}`,

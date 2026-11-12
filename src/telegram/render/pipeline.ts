@@ -1,4 +1,5 @@
 import { parseTelegramBlocks } from "./block-parser.js";
+import { normalizeMarkdownForTelegramRendering } from "./markdown-normalizer.js";
 import { renderTelegramBlockWithFallback } from "./block-fallback.js";
 import { chunkTelegramRenderedBlocks, type TelegramChunkerOptions } from "./chunker.js";
 import { DEFAULT_TABLE_FIT_WIDTH, layoutTable } from "./table-layout.js";
@@ -22,7 +23,9 @@ const defaultTableImagePlaceholder = (index: number): string =>
   `📊 Table ${index} — rendered as an image below`;
 
 export function renderTelegramBlocks(markdown: string): TelegramRenderedBlock[] {
-  return parseTelegramBlocks(markdown).map((block) => renderTelegramBlockWithFallback(block));
+  return parseTelegramBlocks(normalizeMarkdownForTelegramRendering(markdown)).map((block) =>
+    renderTelegramBlockWithFallback(block),
+  );
 }
 
 export function renderTelegramParts(
@@ -46,7 +49,7 @@ export function renderTelegramMessage(
   const images: TableImageRequest[] = [];
   const renderedBlocks: TelegramRenderedBlock[] = [];
 
-  for (const block of parseTelegramBlocks(markdown)) {
+  for (const block of parseTelegramBlocks(normalizeMarkdownForTelegramRendering(markdown))) {
     if (block.type === "table" && options.tableImages !== false) {
       const layout = layoutTable(block.rows, { maxWidth: tableMaxWidth });
       if (!layout.fits) {
