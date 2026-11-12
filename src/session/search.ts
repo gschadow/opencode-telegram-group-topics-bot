@@ -15,8 +15,12 @@ export interface SessionSearchHit {
 }
 
 const TITLE_SEARCH_LIMIT = 25;
-const DEEP_SCAN_SESSION_LIMIT = 25;
-const DEEP_SCAN_BUDGET_MS = 15_000;
+const FOLDED_TITLE_SCAN_LIMIT = 300;
+const DEEP_SCAN_SESSION_LIMIT = 300;
+const DEEP_SCAN_BUDGET_MS = 25_000;
+const DEEP_SCAN_CONCURRENCY = 4;
+const DEEP_SCAN_FIRST_PAGE = 40;
+const DEEP_SCAN_LAST_PAGE = 200;
 const SNIPPET_LENGTH = 160;
 
 /**
@@ -80,6 +84,10 @@ async function listSessions(options: {
 /**
  * Server-side title search. `directory` narrows it to one project; omitting it
  * searches every project. This is the fast path: one API call, no message reads.
+ *
+ * The server compares titles literally, so an unaccented query does not match an
+ * accented title ("jurisprudencia" vs "jurisprudência"). When the server finds
+ * nothing, fold diacritics and scan the titles of the most recent sessions.
  */
 export async function searchSessionTitles(
   query: string,
@@ -96,19 +104,33 @@ export async function searchSessionTitles(
     limit: TITLE_SEARCH_LIMIT,
   });
 
-  return sessions
-    .filter((session) => textMatchesQuery(session.title, trimmed))
-    .map((session) => ({
-      ...session,
-      matchedIn: "title" as const,
-    }));
+  const hits = new Map<string, SessionSearchHit>();
+  for (const session of sessions) {
+    hits.set(session.id, { ...session, matchedIn: "title" });
+  }
+
+  if (hits.size === 0) {
+    const recent = await listSessions({
+      directory,
+      limit: FOLDED_TITLE_SCAN_LIMIT,
+    });
+
+    for (const session of recent) {
+      if (textMatchesQuery(session.title, trimmed)) {
+        hits.set(session.id, { ...session, matchedIn: "title" });
+      }
+    }
+  }
+
+  return [...hits.values()];
 }
 
 /**
  * Deep search: scan the start and the end of the most recent sessions, because
  * the opening prompt and the final answer are where a session's subject lives.
  * Bounded in both session count and wall-clock time so a query on a huge project
- * cannot stall the bot; `truncated` reports that the budget ran out.
+ * cannot stall the bot; `truncated` reports that the budget ran out. The session
+ * pages are small on purpose: only the first and last few turns are relevant.
  */
 export async function deepSearchSessions(
   query: string,
@@ -128,38 +150,53 @@ export async function deepSearchSessions(
     limit: sessionLimit,
   });
 
-  const hits: SessionSearchHit[] = [];
   let truncated = false;
+  const hits: SessionSearchHit[] = [];
 
-  for (const session of sessions) {
+  const scanSession = async (session: ListedSession): Promise<SessionSearchHit | null> => {
     if (Date.now() > deadline) {
       truncated = true;
-      break;
+      return null;
     }
 
     const [firstTurns, lastTurns] = await Promise.all([
-      loadFirstSessionHistoryItems(session.id, session.directory, 40),
-      loadSessionHistoryItems(session.id, session.directory, 200),
+      loadFirstSessionHistoryItems(session.id, session.directory, DEEP_SCAN_FIRST_PAGE),
+      loadSessionHistoryItems(session.id, session.directory, DEEP_SCAN_LAST_PAGE),
     ]);
 
     // The asc page and the desc page overlap in short sessions; de-duplicate by text.
     const seen = new Set<string>();
-    let snippet: string | undefined;
     for (const turn of [...firstTurns, ...lastTurns]) {
       if (seen.has(turn.text)) {
         continue;
       }
       seen.add(turn.text);
       if (textMatchesQuery(turn.text, trimmed)) {
-        snippet = buildSnippet(turn.text, trimmed);
-        break;
+        return { ...session, matchedIn: "messages", snippet: buildSnippet(turn.text, trimmed) };
       }
     }
 
-    if (snippet) {
-      hits.push({ ...session, matchedIn: "messages", snippet });
-    }
-  }
+    return null;
+  };
+
+  // A small worker pool keeps 300 sessions to a few seconds without flooding the
+  // local server with hundreds of parallel message reads.
+  let nextIndex = 0;
+  const workers = Array.from(
+    { length: Math.min(DEEP_SCAN_CONCURRENCY, sessions.length) },
+    async () => {
+      while (nextIndex < sessions.length) {
+        const session = sessions[nextIndex];
+        nextIndex += 1;
+        const hit = await scanSession(session);
+        if (hit) {
+          hits.push(hit);
+        }
+      }
+    },
+  );
+
+  await Promise.all(workers);
 
   logger.debug(
     `[SessionSearch] Deep search query="${trimmed}" scanned=${sessions.length} hits=${hits.length} truncated=${truncated}`,

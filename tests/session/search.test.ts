@@ -46,9 +46,9 @@ describe("session/search", () => {
     expect(textMatchesQuery("Socioaffective parenthood", "juris")).toBe(false);
   });
 
-  it("searches titles server-side within one project and drops non-matching rows", async () => {
+  it("trusts server title matches and maps them to hits", async () => {
     mocked.sessionListMock.mockResolvedValueOnce({
-      data: [session("ses_a", "Jurisprudence study"), session("ses_b", "Unrelated work")],
+      data: [session("ses_a", "Jurisprudência study")],
       error: null,
     });
 
@@ -62,6 +62,27 @@ describe("session/search", () => {
     });
     expect(hits).toHaveLength(1);
     expect(hits[0]).toMatchObject({ id: "ses_a", matchedIn: "title" });
+  });
+
+  it("folds diacritics over recent titles when the server finds nothing", async () => {
+    mocked.sessionListMock
+      .mockResolvedValueOnce({ data: [], error: null })
+      .mockResolvedValueOnce({
+        data: [
+          session("ses_a", "Estudo de Jurisprudência"),
+          session("ses_b", "Unrelated work"),
+        ],
+        error: null,
+      });
+
+    const hits = await searchSessionTitles("jurisprudencia", "/repo");
+
+    expect(mocked.sessionListMock).toHaveBeenLastCalledWith({
+      directory: "/repo",
+      limit: 300,
+      roots: true,
+    });
+    expect(hits.map((hit) => hit.id)).toEqual(["ses_a"]);
   });
 
   it("scans the start and end of recent sessions when the title does not match", async () => {

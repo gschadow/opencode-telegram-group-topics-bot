@@ -142,11 +142,7 @@ describe("bot/commands/sessions — keyword search", () => {
 
   it("searches titles with the query and offers only matching sessions", async () => {
     mocked.sessionListMock.mockResolvedValueOnce({
-      data: [
-        session("ses_a", "Jurisprudence study"),
-        session("ses_b", "Jurisprudence gatherer"),
-        session("ses_c", "Unrelated work"),
-      ],
+      data: [session("ses_a", "Jurisprudence study"), session("ses_b", "Jurisprudence gatherer")],
       error: null,
     });
 
@@ -218,17 +214,30 @@ describe("bot/commands/sessions — keyword search", () => {
   });
 
   it("falls back to other projects when this project has no title match", async () => {
-    mocked.sessionListMock
-      .mockResolvedValueOnce({ data: [], error: null })
-      .mockResolvedValueOnce({
-        data: [{ id: "ses_x", title: "Jurisprudence elsewhere", directory: "/other", time: { created: 1, updated: 2 } }],
-        error: null,
-      });
+    mocked.sessionListMock.mockImplementation(async (args: { directory?: string; search?: string }) => {
+      if (args.search === "juris" && args.directory === "/repo") {
+        return { data: [], error: null };
+      }
+      if (args.search === "juris" && args.directory === undefined) {
+        return {
+          data: [
+            {
+              id: "ses_x",
+              title: "Jurisprudence elsewhere",
+              directory: "/other",
+              time: { created: 1, updated: 2 },
+            },
+          ],
+          error: null,
+        };
+      }
+      return { data: [], error: null };
+    });
 
     const ctx = createContext({ threadId: 1, match: "juris" });
     await sessionsCommand(ctx as never);
 
-    expect(mocked.sessionListMock).toHaveBeenLastCalledWith({
+    expect(mocked.sessionListMock).toHaveBeenCalledWith({
       directory: undefined,
       search: "juris",
       limit: 25,
