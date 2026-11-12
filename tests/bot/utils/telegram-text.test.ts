@@ -65,4 +65,33 @@ describe("bot/utils/telegram-text", () => {
 
     expect(editMessageText).toHaveBeenCalledWith(321, 9, "hello", undefined);
   });
+
+  it("treats an unchanged plain part as delivered instead of throwing", async () => {
+    const { GrammyError } = await import("grammy");
+    const editMessageText = vi.fn().mockRejectedValue(
+      new GrammyError(
+        "Call to 'editMessageText' failed!",
+        {
+          ok: false,
+          error_code: 400,
+          description:
+            "Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message",
+        },
+        "editMessageText",
+        {},
+      ),
+    );
+
+    const { editBotRenderedPart } = await import("../../../src/bot/utils/telegram-text.js");
+
+    await expect(
+      editBotRenderedPart({
+        api: { editMessageText } as never,
+        chatId: 321,
+        messageId: 9,
+        part: { text: "hello", fallbackText: "hello", blockType: "plain", mode: "plain" } as never,
+      }),
+    ).resolves.toBeUndefined();
+    expect(editMessageText).toHaveBeenCalledTimes(1);
+  });
 });

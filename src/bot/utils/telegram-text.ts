@@ -173,5 +173,17 @@ export async function editBotRenderedPart({
     }
   }
 
-  return await api.editMessageText(chatId, messageId, part.text, options);
+  // A part without entities is the common case for a short plain answer. Editing
+  // a streamed message with exactly the content it already has returns 400
+  // "message is not modified"; treating that as a failure made the coordinator
+  // retry the same delivery every settle interval, hammering the chat and the
+  // flood-control budget of everything else in it.
+  try {
+    return await api.editMessageText(chatId, messageId, part.text, options);
+  } catch (error) {
+    if (error instanceof GrammyError && /message is not modified/i.test(error.description)) {
+      return undefined as unknown as Awaited<ReturnType<EditMessageApi["editMessageText"]>>;
+    }
+    throw error;
+  }
 }
