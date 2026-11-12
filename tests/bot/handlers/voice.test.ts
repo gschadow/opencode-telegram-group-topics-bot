@@ -200,6 +200,24 @@ describe("bot/handlers/voice", () => {
     expect(processPromptMock).toHaveBeenCalledWith(ctx, "run tests", deps);
   });
 
+  it("still transcribes and prompts when the recognizing status message fails", async () => {
+    const { handleVoiceMessage } = await loadVoiceModule();
+    const { ctx, replyMock, sendMessageMock } = createVoiceContext();
+    const { deps, processPromptMock, transcribeMock } = createVoiceDeps();
+
+    replyMock.mockRejectedValueOnce(new Error("429: Too Many Requests: retry after 17"));
+
+    await handleVoiceMessage(ctx, deps);
+
+    expect(transcribeMock).toHaveBeenCalled();
+    expect(sendMessageMock).toHaveBeenCalledWith(
+      777,
+      t("stt.recognized", { text: "run tests" }),
+      expect.anything(),
+    );
+    expect(processPromptMock).toHaveBeenCalledWith(ctx, "run tests", deps);
+  });
+
   it("splits a long transcription across messages instead of dropping it", async () => {
     const longText = Array.from(
       { length: 400 },

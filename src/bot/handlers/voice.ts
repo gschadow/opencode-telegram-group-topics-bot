@@ -167,18 +167,28 @@ export async function handleVoiceMessage(ctx: Context, deps: VoiceMessageDeps): 
     return;
   }
 
-  // Send "recognizing..." status message (will be edited later)
-  const statusMessage = await ctx.reply(t("stt.recognizing"));
+  // Send "recognizing..." status message (will be edited later). A failed
+  // courtesy message — flood control is the common case — must never cost the
+  // transcription itself: the status line is optional, the prompt is not.
+  const statusMessage = await ctx.reply(t("stt.recognizing")).catch((error) => {
+    logger.warn("[Voice] Could not send the recognizing status message; continuing", error);
+    return null;
+  });
+  const statusMessageId = statusMessage?.message_id;
 
   try {
     // Download the audio file from Telegram
     const fileData = await downloadFile(ctx, fileId);
     if (!fileData) {
-      await ctx.api.editMessageText(
-        ctx.chat!.id,
-        statusMessage.message_id,
-        t("stt.error", { error: "download failed" }),
-      );
+      if (statusMessageId !== undefined) {
+        await ctx.api
+          .editMessageText(
+            ctx.chat!.id,
+            statusMessageId,
+            t("stt.error", { error: "download failed" }),
+          )
+          .catch(() => {});
+      }
       return;
     }
 
@@ -198,7 +208,11 @@ export async function handleVoiceMessage(ctx: Context, deps: VoiceMessageDeps): 
 
       const recognizedText = result.text.trim();
       if (!recognizedText) {
-        await ctx.api.editMessageText(ctx.chat!.id, statusMessage.message_id, t("stt.empty_result"));
+        if (statusMessageId !== undefined) {
+          await ctx.api
+            .editMessageText(ctx.chat!.id, statusMessageId, t("stt.empty_result"))
+            .catch(() => {});
+        }
         return;
       }
 
@@ -208,7 +222,11 @@ export async function handleVoiceMessage(ctx: Context, deps: VoiceMessageDeps): 
       // cannot be edited (flood control, deleted message), the transcript is
       // sent as a fresh message instead of being lost while the answer streams.
       try {
-        await showRecognizedText(ctx, statusMessage.message_id, recognizedText);
+        if (statusMessageId === undefined) {
+          await sendRecognizedText(ctx, recognizedText);
+        } else {
+          await showRecognizedText(ctx, statusMessageId, recognizedText);
+        }
       } catch (editError) {
         logger.warn("[Voice] Could not edit status message with transcription; sending it as a new message", editError);
         await sendRecognizedText(ctx, recognizedText).catch((sendError) => {
@@ -238,9 +256,12 @@ export async function handleVoiceMessage(ctx: Context, deps: VoiceMessageDeps): 
     logger.error("[Voice] Error processing voice message:", err);
 
     try {
+      if (statusMessageId === undefined) {
+        throw new Error("no status message");
+      }
       await ctx.api.editMessageText(
         ctx.chat!.id,
-        statusMessage.message_id,
+        statusMessageId,
         t("stt.error", { error: errorMessage }),
       );
     } catch {
