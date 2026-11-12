@@ -12,7 +12,7 @@ import {
   escapeTelegramHtml,
 } from "../utils/markdown-to-telegram-html.js";
 
-function convertEntryToTelegramHtml(entry: StreamEntry, thinkingFinal: boolean): string {
+function convertEntryToTelegramHtml(entry: StreamEntry): string {
   const text = entry.text.trim();
   if (!text) {
     return "";
@@ -23,22 +23,23 @@ function convertEntryToTelegramHtml(entry: StreamEntry, thinkingFinal: boolean):
       return entry.html;
     }
 
+    // Reasoning is deliberately NOT rendered as an `expandable` quote: Telegram
+    // keeps that collapsed/expanded state only in the client's local rendering,
+    // so every streamed edit snaps it shut again — and because the collapsed
+    // form is a few lines while the open one can span screens, that collapse
+    // also yanks the chat view up. A plain quote stays open while it grows and
+    // stays readable in the history.
     return entry.replaceKey === THINKING_PREFIX
-      ? convertThinkingToTelegramHtml(text, { expandable: thinkingFinal })
+      ? convertThinkingToTelegramHtml(text, { expandable: false })
       : escapeTelegramHtml(text);
   }
 
   return convertToTelegramHtml(text);
 }
 
-/**
- * `thinkingFinal` renders reasoning as an `expandable` (collapsed) quote, which
- * is only correct for a message that will never be edited again. Live messages
- * must use the plain quote — see `convertThinkingToTelegramHtml`.
- */
-function renderAndConvertEntries(entries: StreamEntry[], thinkingFinal = false): string {
+function renderAndConvertEntries(entries: StreamEntry[]): string {
   return entries
-    .map((entry) => convertEntryToTelegramHtml(entry, thinkingFinal))
+    .map(convertEntryToTelegramHtml)
     .filter((part) => part.length > 0)
     .join("\n\n")
     .trim();
@@ -118,7 +119,8 @@ type Measure = (rawText: string) => number;
 
 const measureAssistant: Measure = (rawText) => convertToTelegramHtml(rawText).length;
 const measurePlainService: Measure = (rawText) => escapeTelegramHtml(rawText).length;
-const measureThinking: Measure = (rawText) => convertThinkingToTelegramHtml(rawText).length;
+const measureThinking: Measure = (rawText) =>
+  convertThinkingToTelegramHtml(rawText, { expandable: false }).length;
 
 function splitLongText(text: string, limit: number, measure: Measure): [string, string] {
   if (text.length <= limit && measure(text) <= limit) {
@@ -264,9 +266,7 @@ function splitEntriesForLimit(entries: StreamEntry[]): {
 
   for (let index = 0; index < entries.length; index++) {
     const entry = entries[index];
-    // Measure with the final (expandable) rendering: it is the longer form, so a
-    // set that fits here also fits when the message is sealed.
-    const candidateText = renderAndConvertEntries([...sentEntries, entry], true);
+    const candidateText = renderAndConvertEntries([...sentEntries, entry]);
     if (candidateText.length <= TELEGRAM_MESSAGE_LIMIT) {
       sentEntries.push(entry);
       continue;
@@ -462,15 +462,6 @@ export class LiveStream {
     this.clearTimer(sessionId);
     await this.enqueueTask(sessionId, async () => {
       await this.flushSessionState(sessionId);
-
-      // The message just flushed is about to be sealed, so it gets its final,
-      // collapsed thinking rendering while it is still ours to edit. Being the
-      // last edit of that message is what makes an expanded blockquote stay
-      // expanded (Telegram resets the state on every edit).
-      const sealedMessageId = state.messageId;
-      if (sealedMessageId !== null) {
-        await this.collapseThinkingInMessage(sessionId, sealedMessageId, state.entries);
-      }
     });
 
     const visibleAssistantText = state.entries
@@ -710,8 +701,7 @@ export class LiveStream {
       }
 
       const remainingEntries = latestState.entries.filter((entry) => entry.kind !== "assistant");
-      // This is the last render of the message: collapse the reasoning branch.
-      const remainingText = renderAndConvertEntries(remainingEntries, true);
+      const remainingText = renderAndConvertEntries(remainingEntries);
 
       if (!remainingText) {
         await this.deleteTransientMessage(sessionId, latestState.messageId);
@@ -996,54 +986,6 @@ export class LiveStream {
     }
   }
 
-  /**
-   * Seals the reasoning in `messageId` into its collapsed, `expandable` form.
-   *
-   * Telegram stores the collapsed/expanded state only in the client's local
-   * rendering of a message version — every edit collapses the quote again, and
-   * that height collapse is also what scrolls the chat up by several screens.
-   * The stream therefore shows reasoning as a plain quote while it grows (so it
-   * stays readable live) and collapses exactly once, here, as the final edit of
-   * a message that is never modified again afterwards.
-   */
-  private async collapseThinkingInMessage(
-    sessionId: string,
-    messageId: number,
-    entries: StreamEntry[],
-  ): Promise<void> {
-    const hasThinking = entries.some(
-      (entry) => entry.kind === "service" && entry.replaceKey === THINKING_PREFIX,
-    );
-    if (!hasThinking) {
-      return;
-    }
-
-    const finalText = renderAndConvertEntries(entries, true);
-    if (!finalText || finalText.length > TELEGRAM_MESSAGE_LIMIT) {
-      return;
-    }
-
-    try {
-      await this.editText(sessionId, messageId, finalText, "html", false);
-    } catch (error) {
-      const retryAfterMs = getTelegramRetryAfterMs(error);
-      if (!retryAfterMs) {
-        logger.warn("[LiveStream] Failed to collapse sealed thinking block", {
-          sessionId,
-          messageId,
-          error,
-        });
-        return;
-      }
-
-      logger.info(
-        `[LiveStream] Telegram rate limit; collapsing sealed thinking block deferred ${retryAfterMs}ms`,
-        { sessionId },
-      );
-      this.scheduleRetryFlush(sessionId, retryAfterMs + 100);
-    }
-  }
-
   private canUseAssistantFormat(state: SessionState): boolean {
     return (
       state.entries.length === 1 &&
@@ -1136,10 +1078,7 @@ export class LiveStream {
       }
 
       const { sentEntries, remainingEntries } = splitEntriesForLimit(state.entries);
-      // This message is sealed right below (the pointer is dropped), so it gets
-      // its final, collapsed thinking rendering here — the last time it is
-      // rendered. Anything still arriving below continues in the next message.
-      const prefixText = renderAndConvertEntries(sentEntries, true);
+      const prefixText = renderAndConvertEntries(sentEntries);
       if (!prefixText) {
         return;
       }

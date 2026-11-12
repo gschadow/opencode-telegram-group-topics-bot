@@ -43,15 +43,9 @@ describe("bot/streaming/live-stream", () => {
     // thinking message).
     expect(sendText).toHaveBeenNthCalledWith(1, "s1", "<blockquote>Thinking</blockquote>", "html", false);
     expect(sendText).toHaveBeenNthCalledWith(2, "s1", "Assistant start", "html", false);
-    // Sealing collapses the reasoning once, as the last edit of that message.
-    expect(editText).toHaveBeenCalledTimes(1);
-    expect(editText).toHaveBeenCalledWith(
-      "s1",
-      102,
-      "<blockquote expandable>Thinking</blockquote>",
-      "html",
-      false,
-    );
+    // Sealing must not collapse (or otherwise re-render) the reasoning: a
+    // final edit would snap the block shut while the user is reading it.
+    expect(editText).not.toHaveBeenCalled();
   });
 
   it("starts a new streamed message after a file boundary seal", async () => {
@@ -360,16 +354,10 @@ describe("bot/streaming/live-stream", () => {
 
     expect(sendText).toHaveBeenNthCalledWith(1, "s1", "<blockquote>Thinking</blockquote>", "html", false);
     expect(sendText).toHaveBeenNthCalledWith(2, "s1", "Final answer", "html", false);
-    // The transient assistant-only message is deleted; the thinking message stays,
-    // collapsed as the final edit of the sealed message.
+    // The transient assistant-only message is deleted; the thinking message stays
+    // exactly as streamed (no collapsing edit).
     expect(deleteText).toHaveBeenCalledWith("s1", 72);
-    expect(editText).toHaveBeenCalledWith(
-      "s1",
-      71,
-      "<blockquote expandable>Thinking</blockquote>",
-      "html",
-      false,
-    );
+    expect(editText).not.toHaveBeenCalled();
   });
 
   it("deletes the transient stream message when it only contained assistant text", async () => {
@@ -586,14 +574,6 @@ describe("bot/streaming/live-stream", () => {
       "html",
       false,
     );
-    // Seal collapses it once; the live continuation below stays readable.
-    expect(editText).toHaveBeenCalledWith(
-      "s1",
-      401,
-      "<blockquote expandable>first part of the reasoning</blockquote>\n\n✅ read src/app.ts",
-      "html",
-      false,
-    );
     expect(sendText).toHaveBeenNthCalledWith(
       2,
       "s1",
@@ -601,6 +581,8 @@ describe("bot/streaming/live-stream", () => {
       "html",
       false,
     );
+    // Nothing is re-rendered in a collapsed form on the way out.
+    expect(editText).not.toHaveBeenCalled();
   });
 
   it("grows the thinking message by appending instead of replacing it", async () => {
@@ -643,16 +625,16 @@ describe("bot/streaming/live-stream", () => {
     expect(sentText).toContain("thought 39");
   });
 
-  it("never edits a message with an expandable reasoning quote before it is sealed", async () => {
+  it("never renders reasoning as a collapsible quote, not even when it is sealed", async () => {
     vi.useFakeTimers();
 
     const sendText = vi.fn().mockResolvedValue(701);
     const editText = vi.fn().mockResolvedValue(undefined);
     const stream = new LiveStream({ sendText, editText, throttleMs: 50 });
 
-    // A reasoning phase that keeps growing must never be re-rendered in its
-    // collapsed form, otherwise every update resets the expansion on the user's
-    // screen and scrolls the chat back up.
+    // A reasoning phase that keeps growing must never be rendered in the
+    // collapsed form: every edit resets the expansion on the user's screen and
+    // the height collapse scrolls the chat back up.
     for (let index = 1; index <= 5; index++) {
       const text = Array.from({ length: index }, (_, line) => `line ${line}`).join("\n");
       await stream.showThinking("s1", text);
@@ -660,19 +642,21 @@ describe("bot/streaming/live-stream", () => {
     }
 
     expect(sendText).toHaveBeenCalledTimes(1);
-    expect(sendText.mock.calls[0]?.[1] as string).not.toContain("expandable");
+    expect(sendText.mock.calls[0]?.[1] as string).toBe("<blockquote>line 0</blockquote>");
+    expect(editText.mock.calls.at(-1)?.[2]).toBe(
+      "<blockquote>line 0\nline 1\nline 2\nline 3\nline 4</blockquote>",
+    );
     for (const call of editText.mock.calls) {
       expect(call[2] as string).not.toContain("expandable");
     }
 
+    // Sealing must leave the reading position alone: no final collapsing edit.
+    const editsDuringStream = editText.mock.calls.length;
     await stream.sealCurrentMessage("s1");
-
-    const lastEdit = editText.mock.calls.at(-1);
-    expect(lastEdit?.[2]).toBe(`<blockquote expandable>${"line 0\nline 1\nline 2\nline 3\nline 4"}</blockquote>`);
-    // Nothing is rendered into that message after the collapse.
-    const editsAfterSeal = editText.mock.calls.length;
     await vi.advanceTimersByTimeAsync(200);
-    expect(editText).toHaveBeenCalledTimes(editsAfterSeal);
+
+    expect(editText).toHaveBeenCalledTimes(editsDuringStream);
+    expect(sendText).toHaveBeenCalledTimes(1);
   });
 
   it("renders a pre-rendered service entry verbatim instead of escaping it", async () => {
