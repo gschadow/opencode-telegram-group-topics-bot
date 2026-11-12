@@ -202,6 +202,22 @@ export const es: I18nDictionary = {
   "sessions.preview.agent": "Agente:",
   "sessions.resume.assistant_title": "Último mensaje del agente:",
   "sessions.resume.last_turn_title": "Último mensaje visible:",
+  "sessions.search.header": "🔎 Sesiones que coinciden con «{query}» en {project}:",
+  "sessions.search.header_other": "🔎 Coincidencias en otros proyectos:",
+  "sessions.search.header_deep": "🔎 Sesiones cuyo texto coincide con «{query}»:",
+  "sessions.search.no_local": "🔎 Ningún título de sesión en {project} coincide con «{query}».",
+  "sessions.search.item": "• {title}\n   {project} · {date} · {id}",
+  "sessions.search.topic_link": "   🔗 {url}",
+  "sessions.search.snippet": "   ↳ {snippet}",
+  "sessions.search.topic_hint":
+    "ℹ️ En General, `/sessions {query}` abre la sesión coincidente como tema.",
+  "sessions.search.switch_project": "ℹ️ Cambia con /projects para abrirla.",
+  "sessions.search.loading":
+    "🔎 Buscando «{query}» en títulos y en el inicio/fin de las sesiones recientes…",
+  "sessions.search.empty":
+    "🔎 Ninguna sesión coincide con «{query}» en títulos ni en el inicio/fin de sesiones recientes.",
+  "sessions.search.truncated":
+    "⏱ Se agotó el tiempo de búsqueda antes de revisar todas las sesiones; afina la palabra clave.",
 
   "resume.session_not_selected": "📋 Ninguna sesión seleccionada. Usa /sessions o /new primero.",
   "resume.already_running": "⏳ Esta sesión sigue en marcha — no hay nada que reanudar.",

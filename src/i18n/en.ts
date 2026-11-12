@@ -5,7 +5,7 @@ export const en = {
   "cmd.description.resume": "Resume an interrupted turn",
   "cmd.description.cancel": "Dismiss menu or question without aborting",
   "cmd.description.stop": "Stop current action",
-  "cmd.description.sessions": "List sessions",
+  "cmd.description.sessions": "List or search sessions (add a keyword)",
   "cmd.description.last": "Show latest session message",
   "cmd.description.tts": "Toggle audio replies",
   "cmd.description.projects": "List projects",
@@ -252,6 +252,22 @@ export const en = {
   "sessions.preview.agent": "Agent:",
   "sessions.resume.assistant_title": "Last agent message:",
   "sessions.resume.last_turn_title": "Last visible message:",
+  "sessions.search.header": "🔎 Sessions matching “{query}” in {project}:",
+  "sessions.search.header_other": "🔎 Matching sessions in other projects:",
+  "sessions.search.header_deep": "🔎 Sessions whose text matches “{query}”:",
+  "sessions.search.no_local": "🔎 No session title in {project} matches “{query}”.",
+  "sessions.search.item": "• {title}\n   {project} · {date} · {id}",
+  "sessions.search.topic_link": "   🔗 {url}",
+  "sessions.search.snippet": "   ↳ {snippet}",
+  "sessions.search.topic_hint":
+    "ℹ️ In General, `/sessions {query}` opens the matching session as a topic.",
+  "sessions.search.switch_project": "ℹ️ Switch with /projects to open it.",
+  "sessions.search.loading":
+    "🔎 Searching titles and the start/end of recent sessions for “{query}”…",
+  "sessions.search.empty":
+    "🔎 No session matches “{query}” in titles or in the start/end of recent sessions.",
+  "sessions.search.truncated":
+    "⏱ Search budget reached before scanning every session; refine the keyword for a complete scan.",
 
   "resume.session_not_selected": "📋 No session selected. Use /sessions or /new first.",
   "resume.already_running": "⏳ This session is still running — nothing to resume.",

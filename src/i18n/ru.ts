@@ -196,6 +196,22 @@ export const ru: I18nDictionary = {
   "sessions.preview.agent": "Агент:",
   "sessions.resume.assistant_title": "Последнее сообщение агента:",
   "sessions.resume.last_turn_title": "Последнее видимое сообщение:",
+  "sessions.search.header": "🔎 Сессии по запросу «{query}» в {project}:",
+  "sessions.search.header_other": "🔎 Совпадения в других проектах:",
+  "sessions.search.header_deep": "🔎 Сессии, в тексте которых есть «{query}»:",
+  "sessions.search.no_local": "🔎 Ни один заголовок сессии в {project} не содержит «{query}».",
+  "sessions.search.item": "• {title}\n   {project} · {date} · {id}",
+  "sessions.search.topic_link": "   🔗 {url}",
+  "sessions.search.snippet": "   ↳ {snippet}",
+  "sessions.search.topic_hint":
+    "ℹ️ В General команда `/sessions {query}` открывает найденную сессию как тему.",
+  "sessions.search.switch_project": "ℹ️ Переключитесь через /projects, чтобы открыть её.",
+  "sessions.search.loading":
+    "🔎 Ищу «{query}» в заголовках и в начале/конце последних сессий…",
+  "sessions.search.empty":
+    "🔎 Нет сессий с «{query}» ни в заголовках, ни в начале/конце последних сессий.",
+  "sessions.search.truncated":
+    "⏱ Время поиска истекло до проверки всех сессий; уточните запрос.",
 
   "resume.session_not_selected": "📋 Сессия не выбрана. Сначала используйте /sessions или /new.",
   "resume.already_running": "⏳ Эта сессия ещё выполняется — продолжать нечего.",

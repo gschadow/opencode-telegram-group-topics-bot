@@ -2,6 +2,19 @@ import { en, type I18nDictionary } from "./en.js";
 
 export const fr: I18nDictionary = {
   ...en,
+  "sessions.search.header": "🔎 Sessions correspondant à « {query} » dans {project} :",
+  "sessions.search.header_other": "🔎 Correspondances dans d'autres projets :",
+  "sessions.search.header_deep": "🔎 Sessions dont le texte correspond à « {query} » :",
+  "sessions.search.no_local": "🔎 Aucun titre de session dans {project} ne correspond à « {query} ».",
+  "sessions.search.topic_hint":
+    "ℹ️ Dans General, `/sessions {query}` ouvre la session correspondante comme sujet.",
+  "sessions.search.switch_project": "ℹ️ Changez avec /projects pour l'ouvrir.",
+  "sessions.search.loading":
+    "🔎 Recherche de « {query} » dans les titres et le début/la fin des sessions récentes…",
+  "sessions.search.empty":
+    "🔎 Aucune session ne correspond à « {query} » dans les titres ni dans le début/la fin des sessions récentes.",
+  "sessions.search.truncated":
+    "⏱ Le budget de recherche est épuisé avant d'avoir tout parcouru ; affinez le mot-clé.",
   "cmd.description.status": "Statut du serveur et de la session",
   "cmd.description.new": "Créer une nouvelle session",
   "cmd.description.sessions": "Lister les sessions",

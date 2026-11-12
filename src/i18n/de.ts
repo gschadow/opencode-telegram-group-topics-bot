@@ -203,6 +203,22 @@ export const de: I18nDictionary = {
   "sessions.preview.agent": "Agent:",
   "sessions.resume.assistant_title": "Letzte Agentennachricht:",
   "sessions.resume.last_turn_title": "Letzte sichtbare Nachricht:",
+  "sessions.search.header": "🔎 Sitzungen mit „{query}“ in {project}:",
+  "sessions.search.header_other": "🔎 Treffer in anderen Projekten:",
+  "sessions.search.header_deep": "🔎 Sitzungen, deren Text „{query}“ enthält:",
+  "sessions.search.no_local": "🔎 Kein Sitzungstitel in {project} enthält „{query}“.",
+  "sessions.search.item": "• {title}\n   {project} · {date} · {id}",
+  "sessions.search.topic_link": "   🔗 {url}",
+  "sessions.search.snippet": "   ↳ {snippet}",
+  "sessions.search.topic_hint":
+    "ℹ️ In General öffnet `/sessions {query}` die passende Sitzung als Topic.",
+  "sessions.search.switch_project": "ℹ️ Mit /projects zum Projekt wechseln, um sie zu öffnen.",
+  "sessions.search.loading":
+    "🔎 Suche in Titeln sowie Anfang/Ende der letzten Sitzungen nach „{query}“…",
+  "sessions.search.empty":
+    "🔎 Keine Sitzung passt zu „{query}“ – weder im Titel noch in Anfang/Ende der letzten Sitzungen.",
+  "sessions.search.truncated":
+    "⏱ Das Suchbudget war vor dem Durchsuchen aller Sitzungen erschöpft; präzisiere den Suchbegriff.",
 
   "resume.session_not_selected": "📋 Keine Sitzung ausgewählt. Nutze zuerst /sessions oder /new.",
   "resume.already_running": "⏳ Diese Sitzung läuft noch — es gibt nichts fortzusetzen.",

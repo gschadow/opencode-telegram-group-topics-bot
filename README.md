@@ -128,6 +128,16 @@ If that works, your group workspace is ready.
 6. Work inside the topic thread
 7. Use `/sessions` in **General** to revisit older session lanes
 
+### Finding a session again
+
+`/sessions <keyword>` searches session titles in the current project first (diacritics are
+folded, so *jurisprudencia* finds *jurisprudência*). In **General** a single title match opens
+immediately — the existing topic is linked, or a new one is created. Several matches produce a
+filtered menu. If no title matches, the bot looks across projects and then scans the start and
+end of the most recent sessions, which is where a session's subject lives; a time budget keeps
+that scan bounded. Inside a topic the command is a lookup only: results are listed with their
+topic links, because a bound topic cannot switch sessions.
+
 ## Parallel Workloads and Telegram Rate Limits
 
 - This fork is designed for parallel work: many topic threads in one group, and many groups across projects.
@@ -145,6 +155,7 @@ If that works, your group workspace is ready.
 | `/abort`          | Abort the current task                                  |
 | `/resume`         | Continue a turn that was interrupted (or aborted)       |
 | `/sessions`       | Browse and switch between recent sessions               |
+| `/sessions <keyword>` | Find sessions by title, then by the start/end of recent sessions |
 | `/projects`       | Switch between OpenCode projects                        |
 | `/tts`            | Toggle audio replies globally                           |
 | `/rename`         | Rename the current session                              |

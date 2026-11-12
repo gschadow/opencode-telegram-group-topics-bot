@@ -36,6 +36,7 @@ import {
   getScopeKeyFromContext,
   getThreadSendOptions,
   isTopicScope,
+  type ConversationScope,
 } from "../scope.js";
 import {
   BOT_I18N_KEY,
@@ -48,6 +49,7 @@ import { TOPIC_COLORS } from "../../topic/colors.js";
 import { formatTopicTitle } from "../../topic/title-format.js";
 import { buildTopicThreadLink } from "../utils/topic-link.js";
 import { sendLastSessionMessage } from "./last-message.js";
+import { deepSearchSessions, searchSessionTitles, type SessionSearchHit } from "../../session/search.js";
 
 const SESSION_CALLBACK_PREFIX = "session:";
 const SESSION_PAGE_CALLBACK_PREFIX = "session:page:";
@@ -205,6 +207,15 @@ export async function sessionsCommand(ctx: CommandContext<Context>) {
   try {
     const scope = getScopeFromContext(ctx);
     const scopeKey = scope?.key ?? GLOBAL_SCOPE_KEY;
+    const query = (ctx.match ?? "").trim();
+
+    // `/sessions <keyword>` is a lookup, so it also works inside a topic, where
+    // plain `/sessions` is refused: a bound topic cannot switch sessions, but the
+    // user still needs to find sessions and get their topic links.
+    if (query.length > 0) {
+      await searchSessions(ctx, scope, scopeKey, query);
+      return;
+    }
 
     if (isTopicScope(scope)) {
       await ctx.reply(
@@ -249,10 +260,192 @@ export async function sessionsCommand(ctx: CommandContext<Context>) {
   }
 }
 
+const SEARCH_RESULTS_MAX = 15;
+
+function formatSearchDate(updated: number): string {
+  if (!updated) {
+    return "—";
+  }
+
+  return new Date(updated).toLocaleDateString(getDateLocale());
+}
+
+function buildSearchKeyboard(hits: SessionSearchHit[]): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  const localeForDate = getDateLocale();
+
+  hits.slice(0, SEARCH_RESULTS_MAX).forEach((hit, index) => {
+    const date = new Date(hit.updated).toLocaleDateString(localeForDate);
+    keyboard
+      .text(`${index + 1}. ${hit.title} (${date})`, `${SESSION_CALLBACK_PREFIX}${hit.id}`)
+      .row();
+  });
+
+  return keyboard;
+}
+
+function topicLinkForSession(ctx: Context, sessionId: string): string | null {
+  if (!ctx.chat) {
+    return null;
+  }
+
+  const binding = getTopicBindingBySessionId(sessionId);
+  if (!binding || binding.chatId !== ctx.chat.id) {
+    return null;
+  }
+
+  return buildTopicThreadLink(ctx.chat, binding.threadId);
+}
+
+function formatSearchHits(ctx: Context, hits: SessionSearchHit[]): string {
+  return hits
+    .slice(0, SEARCH_RESULTS_MAX)
+    .map((hit) => {
+      const lines = [
+        t("sessions.search.item", {
+          title: hit.title,
+          project: hit.directory,
+          date: formatSearchDate(hit.updated),
+          id: hit.id,
+        }),
+      ];
+
+      const url = topicLinkForSession(ctx, hit.id);
+      if (url) {
+        lines.push(t("sessions.search.topic_link", { url }));
+      }
+
+      if (hit.snippet) {
+        lines.push(t("sessions.search.snippet", { snippet: hit.snippet }));
+      }
+
+      return lines.join("\n");
+    })
+    .join("\n\n");
+}
+
+async function editOrReplySearchResult(
+  ctx: Context,
+  messageId: number | null,
+  text: string,
+  threadId: number | null,
+): Promise<void> {
+  if (messageId !== null) {
+    try {
+      await ctx.api.editMessageText(ctx.chat!.id, messageId, text);
+      return;
+    } catch (err) {
+      logger.debug("[Sessions] Failed to edit search message, sending a new one:", err);
+    }
+  }
+
+  await ctx.reply(text, getThreadSendOptions(threadId));
+}
+
+/**
+ * `/sessions <keyword>`: title search on the current project first (one API call,
+ * server-side), then across projects, then a bounded scan of the start and end of
+ * the most recent sessions. In General a single title hit opens immediately; in a
+ * topic the results are listed with their topic links, because a bound topic
+ * cannot switch sessions.
+ */
+async function searchSessions(
+  ctx: CommandContext<Context>,
+  scope: ConversationScope | null,
+  scopeKey: string,
+  query: string,
+): Promise<void> {
+  const threadId = scope?.threadId ?? null;
+  const sendOptions = getThreadSendOptions(threadId);
+  const currentProject = getCurrentProject(scopeKey);
+  const projectLabel = currentProject?.name || currentProject?.worktree || "—";
+
+  const localHits = currentProject
+    ? await searchSessionTitles(query, currentProject.worktree)
+    : [];
+
+  if (localHits.length > 0) {
+    if (isTopicScope(scope)) {
+      const hint = t("sessions.search.topic_hint", {
+        query,
+        project: projectLabel,
+      });
+      await ctx.reply(
+        `${t("sessions.search.header", { query, project: projectLabel })}\n\n${formatSearchHits(ctx, localHits)}\n\n${hint}`,
+        sendOptions,
+      );
+      return;
+    }
+
+    if (localHits.length === 1) {
+      await activateSession(ctx, localHits[0].id);
+      return;
+    }
+
+    await replyWithInlineMenu(ctx, {
+      menuKind: "session",
+      text: t("sessions.search.header", { query, project: projectLabel }),
+      keyboard: buildSearchKeyboard(localHits),
+    });
+    return;
+  }
+
+  // Nothing in this project by title: look across projects before the slow scan.
+  const globalHits = await searchSessionTitles(query);
+  const otherProjectHits = globalHits.filter(
+    (hit) => !currentProject || hit.directory !== currentProject.worktree,
+  );
+
+  if (otherProjectHits.length > 0) {
+    await ctx.reply(
+      [
+        t("sessions.search.no_local", { query, project: projectLabel }),
+        t("sessions.search.header_other", { query }),
+        formatSearchHits(ctx, otherProjectHits),
+        t("sessions.search.switch_project"),
+      ].join("\n\n"),
+      sendOptions,
+    );
+    return;
+  }
+
+  const loading = await ctx.reply(t("sessions.search.loading", { query }), sendOptions);
+  const { hits, truncated } = await deepSearchSessions(query, {
+    directory: currentProject?.worktree,
+  });
+
+  if (
+    !isTopicScope(scope) &&
+    currentProject &&
+    hits.length === 1 &&
+    hits[0].directory === currentProject.worktree
+  ) {
+    await ctx.api.deleteMessage(loading.chat.id, loading.message_id).catch(() => {});
+    await activateSession(ctx, hits[0].id);
+    return;
+  }
+
+  let text: string;
+  if (hits.length > 0) {
+    text = `${t("sessions.search.header_deep", { query })}\n\n${formatSearchHits(ctx, hits)}`;
+  } else {
+    text = t("sessions.search.empty", { query });
+  }
+
+  if (truncated) {
+    text += `\n\n${t("sessions.search.truncated")}`;
+  }
+
+  if (isTopicScope(scope) && hits.length > 0) {
+    text += `\n\n${t("sessions.search.topic_hint", { query, project: projectLabel })}`;
+  }
+
+  await editOrReplySearchResult(ctx, loading.message_id, text, threadId);
+}
+
 export async function handleSessionSelect(ctx: Context): Promise<boolean> {
   const scopeKey = getScopeKeyFromContext(ctx);
   const scope = getScopeFromContext(ctx);
-  const usePinned = ctx.chat?.type !== CHAT_TYPE.PRIVATE;
   const callbackQuery = ctx.callbackQuery;
   if (!callbackQuery?.data || !callbackQuery.data.startsWith(SESSION_CALLBACK_PREFIX)) {
     return false;
@@ -307,6 +500,40 @@ export async function handleSessionSelect(ctx: Context): Promise<boolean> {
       return true;
     }
 
+    return await activateSession(ctx, sessionId);
+  } catch (error) {
+    clearInteractionWithScope(INTERACTION_CLEAR_REASON.SESSION_SELECT_ERROR, scopeKey);
+    logger.error("[Sessions] Error selecting session:", error);
+    await answerCallbackQuerySafely(ctx);
+    await replySessionSelectError(ctx, scope, error);
+  }
+
+  return true;
+}
+
+/**
+ * Open a session in this chat: jump to its existing topic in a forum group,
+ * otherwise switch the current lane to it. Shared by the session menu and by
+ * `/sessions <keyword>` auto-engagement so both paths behave identically.
+ */
+export async function activateSession(ctx: Context, sessionId: string): Promise<boolean> {
+  const scopeKey = getScopeKeyFromContext(ctx);
+  const scope = getScopeFromContext(ctx);
+  const usePinned = ctx.chat?.type !== CHAT_TYPE.PRIVATE;
+
+  try {
+    const currentProject = getCurrentProject(scopeKey);
+
+    if (!currentProject) {
+      clearInteractionWithScope("session_select_project_missing", scopeKey);
+      await answerCallbackQuerySafely(ctx);
+      await ctx.reply(
+        t("sessions.select_project_first"),
+        getThreadSendOptions(scope?.threadId ?? null),
+      );
+      return true;
+    }
+
     const { data: session, error } = await opencodeClient.session.get({
       sessionID: sessionId,
       directory: currentProject.worktree,
@@ -323,7 +550,7 @@ export async function handleSessionSelect(ctx: Context): Promise<boolean> {
         const existingLink = buildTopicThreadLink(ctx.chat, existingBinding.threadId);
         if (existingLink) {
           clearInteractionWithScope(INTERACTION_CLEAR_REASON.SESSION_SWITCHED, scopeKey);
-          await ctx.answerCallbackQuery();
+          await answerCallbackQuerySafely(ctx);
           await ctx.reply(
             t(BOT_I18N_KEY.SESSIONS_BOUND_TOPIC_LINK, {
               title: session.title,
@@ -424,7 +651,7 @@ export async function handleSessionSelect(ctx: Context): Promise<boolean> {
         throw new Error("Unable to build topic link");
       }
 
-      await ctx.answerCallbackQuery();
+      await answerCallbackQuerySafely(ctx);
       await ctx.reply(
         t(BOT_I18N_KEY.SESSIONS_CREATED_TOPIC_LINK, {
           title: session.title,
@@ -450,7 +677,7 @@ export async function handleSessionSelect(ctx: Context): Promise<boolean> {
     summaryAggregator.setSession(session.id);
     clearInteractionWithScope(INTERACTION_CLEAR_REASON.SESSION_SWITCHED, scopeKey);
 
-    await ctx.answerCallbackQuery();
+    await answerCallbackQuerySafely(ctx);
 
     let loadingMessageId: number | null = null;
     if (ctx.chat) {
@@ -548,25 +775,41 @@ export async function handleSessionSelect(ctx: Context): Promise<boolean> {
   } catch (error) {
     clearInteractionWithScope(INTERACTION_CLEAR_REASON.SESSION_SELECT_ERROR, scopeKey);
     logger.error("[Sessions] Error selecting session:", error);
-    const errorText = getErrorText(error);
-    await ctx.answerCallbackQuery();
-
-    if (errorText.includes(TELEGRAM_ERROR_MARKER.NOT_ENOUGH_RIGHTS_CREATE_TOPIC)) {
-      await ctx.reply(
-        t(BOT_I18N_KEY.NEW_TOPIC_CREATE_NO_RIGHTS),
-        getThreadSendOptions(scope?.threadId ?? null),
-      );
-      return true;
-    }
-
-    if (scope?.threadId != null) {
-      await ctx.reply(t("sessions.select_error"), getThreadSendOptions(scope.threadId));
-    } else {
-      await ctx.reply(t("sessions.select_error"));
-    }
+    await answerCallbackQuerySafely(ctx);
+    await replySessionSelectError(ctx, scope, error);
   }
 
   return true;
+}
+
+/** Callback acknowledgement is only valid for callback queries, not for commands. */
+async function answerCallbackQuerySafely(ctx: Context): Promise<void> {
+  if (!ctx.callbackQuery) {
+    return;
+  }
+
+  try {
+    await ctx.answerCallbackQuery();
+  } catch (err) {
+    logger.debug("[Sessions] Failed to answer callback query:", err);
+  }
+}
+
+async function replySessionSelectError(
+  ctx: Context,
+  scope: ConversationScope | null,
+  error: unknown,
+): Promise<void> {
+  const errorText = getErrorText(error);
+  if (errorText.includes(TELEGRAM_ERROR_MARKER.NOT_ENOUGH_RIGHTS_CREATE_TOPIC)) {
+    await ctx.reply(
+      t(BOT_I18N_KEY.NEW_TOPIC_CREATE_NO_RIGHTS),
+      getThreadSendOptions(scope?.threadId ?? null),
+    );
+    return;
+  }
+
+  await ctx.reply(t("sessions.select_error"), getThreadSendOptions(scope?.threadId ?? null));
 }
 
 /**

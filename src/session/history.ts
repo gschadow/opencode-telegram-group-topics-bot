@@ -58,16 +58,17 @@ function resolveHistoryLimit(limit: number | undefined): number {
   return Math.min(Math.max(Math.trunc(limit), 1), NEWEST_MESSAGES_PAGE_LIMIT);
 }
 
-export async function loadSessionHistoryItems(
+async function loadHistoryItems(
   sessionId: string,
   directory: string,
+  order: "asc" | "desc",
   limit?: number,
 ): Promise<SessionHistoryItem[]> {
   try {
     const parameters = {
       sessionID: sessionId,
       directory,
-      order: "desc" as const,
+      order,
       limit: resolveHistoryLimit(limit),
     };
 
@@ -115,6 +116,27 @@ export async function loadSessionHistoryItems(
     logger.error("[SessionHistory] Error loading session history:", err);
     return [];
   }
+}
+
+export async function loadSessionHistoryItems(
+  sessionId: string,
+  directory: string,
+  limit?: number,
+): Promise<SessionHistoryItem[]> {
+  return await loadHistoryItems(sessionId, directory, "desc", limit);
+}
+
+/**
+ * The OLDEST messages of a session. Deep session search uses it to look at how a
+ * session started, because the opening prompt usually names the topic even when
+ * the session title does not.
+ */
+export async function loadFirstSessionHistoryItems(
+  sessionId: string,
+  directory: string,
+  limit?: number,
+): Promise<SessionHistoryItem[]> {
+  return await loadHistoryItems(sessionId, directory, "asc", limit);
 }
 
 export async function loadLastAssistantMessage(
