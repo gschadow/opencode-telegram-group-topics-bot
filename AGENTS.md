@@ -79,7 +79,7 @@ OpenCode Server
 
 ### Git
 
-- **Commits:** Never create commits automatically. Commit only when the user explicitly asks.
+- **Commits:** Commit as soon as a change demonstrably does what it was meant to do; if it does not, revert it. Do not leave finished work uncommitted and do not wait to be asked. The global "Commit when a step is done" rule in `~/.config/opencode/AGENTS.md` governs and overrides any older "do not commit" wording. Only secrets (never commit) and destructive/shared git operations (`push`, `reset --hard`, `rebase`, force-push) need explicit confirmation.
 
 ### Windows / PowerShell
 
