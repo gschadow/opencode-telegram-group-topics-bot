@@ -518,6 +518,8 @@ export const en = {
   "subagent.working": "Working",
   "subagent.line.task": "Task: {task}",
   "subagent.line.agent": "Agent: {agent}",
+  "session.lateral.notice": "↪️ Proactive task from {origin}",
+  "session.lateral.unknown_origin": "another session",
   "pinned.files.title": "Files ({count}):",
   "pinned.files.item": "  {path}{diff}",
   "pinned.files.more": "  ... and {count} more",

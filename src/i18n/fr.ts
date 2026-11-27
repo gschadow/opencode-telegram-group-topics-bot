@@ -92,6 +92,8 @@ export const fr: I18nDictionary = {
   "subagent.working": "En cours",
   "subagent.line.task": "Tâche : {task}",
   "subagent.line.agent": "Agent : {agent}",
+  "session.lateral.notice": "↪️ Tâche proactive de {origin}",
+  "session.lateral.unknown_origin": "une autre session",
   "cmd.description.skills": "Skills catalog",
   "topic.worktree_missing":
     "⚠️ This topic is linked to a worktree that is no longer available. Switch to Session Control, choose an available worktree, and create a new topic.",

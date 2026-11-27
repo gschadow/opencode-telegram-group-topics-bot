@@ -68,6 +68,7 @@ import { renderSubagentCards } from "../summary/subagent-formatter.js";
 import { ingestSessionInfoForCache } from "../session/cache-manager.js";
 import { logger } from "../utils/logger.js";
 import { safeBackgroundTask } from "../utils/safe-background-task.js";
+import { formatLateralPromptNotice } from "./utils/lateral-prompt.js";
 import { pinnedMessageManager } from "../pinned/manager.js";
 import { taskCreationManager } from "../scheduled-task/creation-manager.js";
 import { t } from "../i18n/index.js";
@@ -1261,6 +1262,34 @@ async function ensureEventSubscription(directory: string): Promise<void> {
           safeBackgroundTask({
             taskName: `session.cache.${event.type}`,
             task: () => ingestSessionInfoForCache(info),
+          });
+        }
+      }
+
+      // A lateral prompt from another session arrives as a synthetic input, not as
+      // a Telegram message, so the topic would otherwise show an answer to a
+      // question nobody saw. Announce it as its own message, before the reply.
+      if (event.type === "session.synthetic") {
+        const notice = formatLateralPromptNotice(event.properties);
+        const target = getSessionRouteTarget(event.properties.sessionID);
+        if (notice && target && botInstance) {
+          const activeBot = botInstance;
+          safeBackgroundTask({
+            taskName: "session.lateral_prompt",
+            task: async () => {
+              await activeBot.api.sendMessage(target.chatId, notice, {
+                parse_mode: "HTML",
+                ...getThreadSendOptions(target.threadId),
+              });
+              logger.info("[Bot] Announced a lateral prompt", {
+                sessionId: event.properties.sessionID,
+                scopeKey: target.scopeKey,
+                threadId: target.threadId,
+              });
+            },
+            onError: (sendError) => {
+              logger.error("[Bot] Failed to announce a lateral prompt:", sendError);
+            },
           });
         }
       }

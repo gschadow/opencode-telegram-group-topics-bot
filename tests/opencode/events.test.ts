@@ -255,4 +255,46 @@ describe("translateV2Event", () => {
       },
     });
   });
+
+  it("maps an admitted synthetic inbox item to session.synthetic", () => {
+    const translated = translateV2Event({
+      type: "session.inbox.enqueued",
+      data: {
+        sessionID: "s1",
+        inboxID: "msg_1",
+        item: {
+          type: "synthetic",
+          delivery: "queue",
+          payload: {
+            text: "[Lateral prompt from another agent session — not from the user]\n\ncheck staging",
+            description: "Lateral prompt from SitRep",
+            metadata: { lateral: { origin: "s2" } },
+          },
+        },
+      },
+    } as never);
+
+    expect(translated).toEqual({
+      type: "session.synthetic",
+      properties: {
+        sessionID: "s1",
+        text: "[Lateral prompt from another agent session — not from the user]\n\ncheck staging",
+        description: "Lateral prompt from SitRep",
+        metadata: { lateral: { origin: "s2" } },
+      },
+    });
+  });
+
+  it("ignores admitted user items, which are already in the conversation", () => {
+    const translated = translateV2Event({
+      type: "session.inbox.enqueued",
+      data: {
+        sessionID: "s1",
+        inboxID: "msg_1",
+        item: { type: "user", delivery: "queue", payload: { text: "hello" } },
+      },
+    } as never);
+
+    expect(translated).toBeNull();
+  });
 });

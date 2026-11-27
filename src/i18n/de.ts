@@ -476,6 +476,8 @@ export const de: I18nDictionary = {
   "subagent.working": "Arbeitet",
   "subagent.line.task": "Aufgabe: {task}",
   "subagent.line.agent": "Agent: {agent}",
+  "session.lateral.notice": "↪️ Aufgabe von {origin}",
+  "session.lateral.unknown_origin": "einer anderen Sitzung",
   "pinned.files.title": "Dateien ({count}):",
   "pinned.files.item": "  {path}{diff}",
   "pinned.files.more": "  ... und {count} mehr",

@@ -482,6 +482,17 @@ export type EventSessionError = {
   properties: { sessionID?: string; error?: MessageError };
 };
 
+/** A synthetic input admitted to a session: lateral prompts and subagent notices. */
+export type EventSessionSynthetic = {
+  type: "session.synthetic";
+  properties: {
+    sessionID: string;
+    text: string;
+    description?: string;
+    metadata?: { [key: string]: unknown };
+  };
+};
+
 export type EventSessionCreated = {
   type: "session.created";
   properties: { info: Session };
@@ -554,6 +565,7 @@ export type Event =
   | EventSessionIdle
   | EventSessionCompacted
   | EventSessionError
+  | EventSessionSynthetic
   | EventSessionCreated
   | EventSessionUpdated
   | EventSessionDeleted

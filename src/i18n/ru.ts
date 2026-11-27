@@ -464,6 +464,8 @@ export const ru: I18nDictionary = {
   "subagent.working": "Working",
   "subagent.line.task": "Task: {task}",
   "subagent.line.agent": "Agent: {agent}",
+  "session.lateral.notice": "↪️ Задача от {origin}",
+  "session.lateral.unknown_origin": "другой сессии",
   "pinned.files.title": "Files ({count}):",
   "pinned.files.item": "  {path}{diff}",
   "pinned.files.more": "  ... and {count} more",

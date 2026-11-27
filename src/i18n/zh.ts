@@ -420,6 +420,8 @@ export const zh: I18nDictionary = {
   "subagent.working": "进行中",
   "subagent.line.task": "任务: {task}",
   "subagent.line.agent": "代理: {agent}",
+  "session.lateral.notice": "↪️ 来自 {origin} 的任务",
+  "session.lateral.unknown_origin": "另一个会话",
   "pinned.files.title": "文件（{count}）：",
   "pinned.files.item": "  {path}{diff}",
   "pinned.files.more": "  ... 还有 {count} 个",
