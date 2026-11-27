@@ -345,9 +345,9 @@ async function editOrReplySearchResult(
 /**
  * `/sessions <keyword>`: title search on the current project first (one API call,
  * server-side), then across projects, then a bounded scan of the start and end of
- * the most recent sessions. In General a single title hit opens immediately; in a
- * topic the results are listed with their topic links, because a bound topic
- * cannot switch sessions.
+ * the most recent sessions. Results are always listed, never auto-opened: in
+ * General as a selectable inline menu; in a topic with their topic links, because
+ * a bound topic cannot switch sessions.
  */
 async function searchSessions(
   ctx: CommandContext<Context>,
@@ -374,11 +374,6 @@ async function searchSessions(
         `${t("sessions.search.header", { query, project: projectLabel })}\n\n${formatSearchHits(ctx, localHits)}\n\n${hint}`,
         sendOptions,
       );
-      return;
-    }
-
-    if (localHits.length === 1) {
-      await activateSession(ctx, localHits[0].id);
       return;
     }
 
@@ -413,17 +408,6 @@ async function searchSessions(
   const { hits, truncated } = await deepSearchSessions(query, {
     directory: currentProject?.worktree,
   });
-
-  if (
-    !isTopicScope(scope) &&
-    currentProject &&
-    hits.length === 1 &&
-    hits[0].directory === currentProject.worktree
-  ) {
-    await ctx.api.deleteMessage(loading.chat.id, loading.message_id).catch(() => {});
-    await activateSession(ctx, hits[0].id);
-    return;
-  }
 
   let text: string;
   if (hits.length > 0) {

@@ -170,28 +170,27 @@ describe("bot/commands/sessions — keyword search", () => {
     expect(mocked.createForumTopicMock).not.toHaveBeenCalled();
   });
 
-  it("opens a single title match immediately in General", async () => {
+  it("lists a single title match in General instead of auto-opening it", async () => {
     mocked.sessionListMock.mockResolvedValueOnce({
       data: [session("ses_a", "Jurisprudence study")],
       error: null,
     });
-    mocked.sessionGetMock.mockResolvedValueOnce({
-      data: { id: "ses_a", title: "Jurisprudence study", directory: "/repo" },
-      error: null,
-    });
-    mocked.createForumTopicMock.mockResolvedValueOnce({ message_thread_id: 77 });
 
     const ctx = createContext({ threadId: 1, match: "juris" });
     await sessionsCommand(ctx as never);
 
-    expect(mocked.createForumTopicMock).toHaveBeenCalledTimes(1);
-    expect(mocked.pinnedLoadContextMock).toHaveBeenCalled();
-    expect(mocked.registerTopicBindingMock).toHaveBeenCalledWith(
-      expect.objectContaining({ sessionId: "ses_a", threadId: 77 }),
-    );
+    expect(mocked.createForumTopicMock).not.toHaveBeenCalled();
+    expect(mocked.sessionGetMock).not.toHaveBeenCalled();
 
-    const texts = (ctx.reply as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[0]);
-    expect(texts.some((text) => String(text).includes("t.me/c/123/77"))).toBe(true);
+    const [, options] = (ctx.reply as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      { reply_markup: { inline_keyboard: Array<Array<{ callback_data?: string }>> } },
+    ];
+    const buttons = options.reply_markup.inline_keyboard.flat();
+    expect(buttons.map((button) => button.callback_data)).toEqual([
+      "session:ses_a",
+      "inline:cancel:session",
+    ]);
   });
 
   it("lists matches with topic links inside a topic without switching sessions", async () => {
