@@ -79,17 +79,26 @@ function buildPromptRequest(
 ): { promptOptions: PromptRequestOptions; promptErrorLogContext: PromptErrorLogContext } {
   const parts: Array<TextPartInput | FilePartInput> = [];
 
-  if (text.trim().length > 0) {
-    parts.push({ type: "text", text });
+  // Attachments are stored with the session, but their bytes are not visible to
+  // the model as files. Naming them (and the reader tool) in the prompt is what
+  // lets a later turn find a photo or recording the user refers back to; without
+  // it the agent only knew about the attachment it received, never that it could
+  // retrieve it again.
+  const attachmentNote = fileParts
+    .map(
+      (filePart) =>
+        `[Attachment: ${filePart.filename ?? "file"} (${filePart.mime}) — stored with this session; use telegram_session_media to list or extract it later]`,
+    )
+    .join("\n");
+  const textWithAttachments = attachmentNote
+    ? `${text.trim().length > 0 ? `${text}\n\n` : ""}${attachmentNote}`
+    : text;
+
+  if (textWithAttachments.trim().length > 0) {
+    parts.push({ type: "text", text: textWithAttachments });
   }
 
   parts.push(...fileParts);
-
-  if (parts.length === 0 || (parts.length > 0 && parts.every((part) => part.type === "file"))) {
-    if (fileParts.length > 0) {
-      parts.unshift({ type: "text", text: "See attached file" });
-    }
-  }
 
   // No model/agent here on purpose: the backend binds both to the session and
   // the prompt payload does not carry them. Sending the bot's own values used

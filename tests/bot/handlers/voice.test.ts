@@ -97,7 +97,25 @@ describe("bot/handlers/voice", () => {
     await handleVoiceMessage(ctx, deps);
 
     expect(replyMock).toHaveBeenCalledWith(t("stt.recognizing"));
-    expect(processPromptMock).toHaveBeenCalledWith(ctx, "run tests", deps);
+    expect(processPromptMock).toHaveBeenCalledWith(ctx, "run tests", deps, expect.any(Array));
+  });
+
+  it("attaches the recording to the session prompt so it can be retrieved later", async () => {
+    const { handleVoiceMessage } = await loadVoiceModule();
+    const { ctx } = createVoiceContext();
+    const { deps, processPromptMock } = createVoiceDeps();
+
+    await handleVoiceMessage(ctx, deps);
+
+    const fileParts = processPromptMock.mock.calls[0]?.[3];
+    expect(fileParts).toEqual([
+      expect.objectContaining({
+        type: "file",
+        mime: "audio/ogg",
+        filename: expect.stringMatching(/\.(ogg|oga)$/),
+        url: expect.stringMatching(/^data:audio\/ogg;base64,/),
+      }),
+    ]);
   });
 
   it("returns not-configured message and does not process prompt", async () => {
@@ -162,6 +180,7 @@ describe("bot/handlers/voice", () => {
       ctx,
       "[Note: Infer the intended meaning from context.]\nrun tests",
       deps,
+      expect.any(Array),
     );
     expect(logger.debug).toHaveBeenCalledWith(
       "[Voice] Added STT note to LLM prompt: [Note: Infer the intended meaning from context.]",
@@ -197,7 +216,7 @@ describe("bot/handlers/voice", () => {
       t("stt.recognized", { text: "run tests" }),
       expect.anything(),
     );
-    expect(processPromptMock).toHaveBeenCalledWith(ctx, "run tests", deps);
+    expect(processPromptMock).toHaveBeenCalledWith(ctx, "run tests", deps, expect.any(Array));
   });
 
   it("still transcribes and prompts when the recognizing status message fails", async () => {
@@ -215,7 +234,7 @@ describe("bot/handlers/voice", () => {
       t("stt.recognized", { text: "run tests" }),
       expect.anything(),
     );
-    expect(processPromptMock).toHaveBeenCalledWith(ctx, "run tests", deps);
+    expect(processPromptMock).toHaveBeenCalledWith(ctx, "run tests", deps, expect.any(Array));
   });
 
   it("splits a long transcription across messages instead of dropping it", async () => {
@@ -243,7 +262,7 @@ describe("bot/handlers/voice", () => {
     }
 
     expect(firstMessage.slice(prefix.length) + continuation.join("")).toBe(longText);
-    expect(processPromptMock).toHaveBeenCalledWith(ctx, longText, deps);
+    expect(processPromptMock).toHaveBeenCalledWith(ctx, longText, deps, expect.any(Array));
   });
 
   it.each(["", "false", "0", "   "])(
@@ -258,7 +277,7 @@ describe("bot/handlers/voice", () => {
 
       await handleVoiceMessage(ctx, deps);
 
-      expect(processPromptMock).toHaveBeenCalledWith(ctx, "run tests", deps);
+      expect(processPromptMock).toHaveBeenCalledWith(ctx, "run tests", deps, expect.any(Array));
       expect(logger.debug).not.toHaveBeenCalled();
     },
   );

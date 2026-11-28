@@ -7,6 +7,7 @@ import { processUserPrompt, type ProcessPromptDeps } from "./prompt.js";
 import {
   downloadTelegramFile,
   removeDownloadedFile,
+  toDataUri,
   type DownloadedFile,
 } from "../utils/file-download.js";
 import type { FilePartInput } from "../../opencode/v1-types.js";
@@ -86,6 +87,45 @@ async function sendRecognizedText(ctx: Context, recognizedText: string): Promise
   for (const chunk of remainingChunks) {
     await ctx.api.sendMessage(ctx.chat!.id, chunk, sendOptions);
   }
+}
+
+const AUDIO_MIME_BY_EXTENSION: Record<string, string> = {
+  ogg: "audio/ogg",
+  oga: "audio/ogg",
+  opus: "audio/ogg",
+  mp3: "audio/mpeg",
+  m4a: "audio/mp4",
+  wav: "audio/wav",
+  flac: "audio/flac",
+};
+
+/** OpenCode rejects attachments larger than this (see SessionPrompt.MATERIALIZE). */
+const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+
+/**
+ * Keeps the original recording with the session as a file attachment.
+ *
+ * Transcription alone used to leave the audio nowhere: the agent saw the text,
+ * the temp download was deleted, and the recording could never be listened to,
+ * re-transcribed or embedded in an answer. Attaching the bytes stores them in
+ * the session payload (the model is not sent audio, it just becomes part of the
+ * session record) where `telegram_session_media` can list and extract it later.
+ *
+ * @returns File part for the prompt, or null when the file cannot be attached
+ */
+function buildAudioFilePart(
+  buffer: Buffer,
+  filename: string,
+  declaredMime: string | undefined,
+): FilePartInput | null {
+  if (buffer.byteLength === 0 || buffer.byteLength > MAX_ATTACHMENT_BYTES) {
+    return null;
+  }
+
+  const extension = filename.split(".").pop()?.toLowerCase() ?? "";
+  const mime = declaredMime || AUDIO_MIME_BY_EXTENSION[extension] || "audio/ogg";
+
+  return { type: "file", mime, filename, url: toDataUri(buffer, mime) };
 }
 
 export interface VoiceMessageDeps extends ProcessPromptDeps {
@@ -247,7 +287,19 @@ export async function handleVoiceMessage(ctx: Context, deps: VoiceMessageDeps): 
       }
 
       // Process the recognized text as a prompt
-      await processPrompt(ctx, promptText, deps);
+      const audioFilePart = buildAudioFilePart(
+        audioBuffer,
+        filename,
+        voice?.mime_type ?? audio?.mime_type,
+      );
+      if (!audioFilePart) {
+        logger.warn(
+          `[Voice] Recording not attached to the session (${audioBuffer.byteLength} bytes): ` +
+            "empty or above the attachment size limit",
+        );
+      }
+
+      await processPrompt(ctx, promptText, deps, audioFilePart ? [audioFilePart] : []);
     } finally {
       await removeDownloadedFile(fileData.localPath);
     }

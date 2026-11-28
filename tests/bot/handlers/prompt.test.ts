@@ -288,7 +288,7 @@ describe("bot/handlers/prompt", () => {
       parts: [
         {
           type: "text",
-          text: '[Telegram] Gunther Schadow (@gschadow) says through group "Test Group", chat id -100123, thread 555:\n\nTest',
+          text: '[Telegram] Gunther Schadow (@gschadow) says through group "Test Group", chat id -100123, thread 555. Your reply in this session is delivered to this Telegram chat automatically — answer normally; do not resend it with telegram_send_text (attachments use telegram_send_file).\n\nTest',
         },
       ],
     });
@@ -310,6 +310,32 @@ describe("bot/handlers/prompt", () => {
     expect(mocked.isTtsEnabledMock).toHaveBeenCalledWith();
   });
 
+  it("names stored attachments in the prompt so later turns can retrieve them", async () => {
+    mocked.getScheduledTaskTopicByChatAndThreadMock.mockResolvedValue(null);
+
+    const ctx = createContext();
+    await processUserPrompt(
+      ctx,
+      "Look at this",
+      {
+        bot: {} as Bot<Context>,
+        ensureEventSubscription: vi.fn(),
+      },
+      [{ type: "file", mime: "image/jpeg", filename: "photo.jpg", url: "data:image/jpeg;base64,AAAA" }],
+    );
+
+    const request = mocked.sessionPromptAsyncMock.mock.calls.at(-1)?.[0];
+    expect(request.parts[0]).toEqual(
+      expect.objectContaining({
+        type: "text",
+        text: expect.stringContaining("Look at this"),
+      }),
+    );
+    expect(request.parts[0].text).toContain("[Attachment: photo.jpg (image/jpeg)");
+    expect(request.parts[0].text).toContain("telegram_session_media");
+    expect(request.parts[1]).toMatchObject({ type: "file", mime: "image/jpeg" });
+  });
+
   it("prepends the sender origin header to the prompt text", async () => {
     mocked.getScheduledTaskTopicByChatAndThreadMock.mockResolvedValue(null);
 
@@ -324,7 +350,7 @@ describe("bot/handlers/prompt", () => {
         parts: [
           {
             type: "text",
-            text: '[Telegram] Gunther Schadow (@gschadow) says through group "Test Group", chat id -100123, thread 555:\n\nShow me the picture',
+            text: '[Telegram] Gunther Schadow (@gschadow) says through group "Test Group", chat id -100123, thread 555. Your reply in this session is delivered to this Telegram chat automatically — answer normally; do not resend it with telegram_send_text (attachments use telegram_send_file).\n\nShow me the picture',
           },
         ],
       }),
