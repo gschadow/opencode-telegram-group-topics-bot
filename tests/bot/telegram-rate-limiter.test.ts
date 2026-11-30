@@ -297,4 +297,41 @@ describe("bot/telegram-rate-limiter", () => {
 
     vi.useRealTimers();
   });
+
+  it("retries a 429 that carries retry_after only in the description", async () => {
+    vi.useFakeTimers();
+
+    const limiter = new TelegramRateLimiter();
+    const executionOrder: string[] = [];
+    let attempts = 0;
+
+    const job = limiter.enqueue(
+      "sendMessage",
+      {
+        chat_id: -1001,
+        message_thread_id: 77,
+      },
+      async () => {
+        attempts += 1;
+        executionOrder.push(`attempt-${attempts}`);
+        if (attempts === 1) {
+          throw {
+            error_code: 429,
+            description: "Too Many Requests: retry after 27",
+          };
+        }
+
+        return "ok";
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(executionOrder).toEqual(["attempt-1"]);
+
+    await vi.advanceTimersByTimeAsync(27_500);
+    await expect(job).resolves.toBe("ok");
+    expect(executionOrder).toEqual(["attempt-1", "attempt-2"]);
+
+    vi.useRealTimers();
+  });
 });

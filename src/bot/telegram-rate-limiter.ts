@@ -117,16 +117,31 @@ function getRetryAfterMs(error: unknown): number | null {
   }
 
   const params = Reflect.get(error, "parameters");
-  if (!params || typeof params !== "object") {
-    return null;
+  if (params && typeof params === "object") {
+    const retryAfter = Reflect.get(params, "retry_after");
+    if (typeof retryAfter === "number" && retryAfter > 0) {
+      return retryAfter * 1000;
+    }
   }
 
-  const retryAfter = Reflect.get(params, "retry_after");
-  if (typeof retryAfter !== "number" || retryAfter <= 0) {
-    return null;
+  // Telegram does not always send `parameters.retry_after` with a 429: for
+  // group flood control it can answer with only the description
+  // "Too Many Requests: retry after 27". Without this fallback the job is
+  // rejected instead of retried, and the user-visible message is lost
+  // (observed 2026-11-30 for /rename in the SPL Services group).
+  const description = Reflect.get(error, "description");
+  if (typeof description === "string") {
+    const match = /retry after (\d+)/i.exec(description);
+    if (match) {
+      return Number(match[1]) * 1000;
+    }
   }
 
-  return retryAfter * 1000;
+  if (Reflect.get(error, "error_code") === 429) {
+    return 5_000;
+  }
+
+  return null;
 }
 
 function sleep(ms: number): Promise<void> {
