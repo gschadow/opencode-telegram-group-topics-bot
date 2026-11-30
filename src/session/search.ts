@@ -1,6 +1,12 @@
+import { execFile } from "node:child_process";
+import { homedir } from "node:os";
+import { promisify } from "node:util";
+
 import { opencodeClient } from "../opencode/client.js";
 import { logger } from "../utils/logger.js";
 import { loadFirstSessionHistoryItems, loadSessionHistoryItems } from "./history.js";
+
+const execFileAsync = promisify(execFile);
 
 export type SessionMatchSource = "title" | "messages";
 
@@ -22,6 +28,23 @@ const DEEP_SCAN_CONCURRENCY = 4;
 const DEEP_SCAN_FIRST_PAGE = 40;
 const DEEP_SCAN_LAST_PAGE = 200;
 const SNIPPET_LENGTH = 160;
+
+/**
+ * Full-text index over every session (scripts/session-index.py, SQLite FTS5).
+ * Querying it takes ~50 ms and covers the whole history, unlike the message
+ * scan below which is bounded to the newest 300 sessions. The script indexes
+ * text only; privacy levels are applied at query time from Tessera.
+ */
+const SESSION_INDEX_TIMEOUT_MS = 15_000;
+
+/** Read at call time so a test can point it at a missing script. */
+function sessionIndexScript(): string {
+  return process.env.SESSION_INDEX_SCRIPT ?? `${homedir()}/opencode-dev/scripts/session-index.py`;
+}
+
+function sessionIndexMaxLevel(): string {
+  return process.env.SESSION_INDEX_MAX_LEVEL ?? "0";
+}
 
 /**
  * Session titles are typed by humans in several languages, so a search for
@@ -132,6 +155,63 @@ export async function searchSessionTitles(
  * cannot stall the bot; `truncated` reports that the budget ran out. The session
  * pages are small on purpose: only the first and last few turns are relevant.
  */
+/**
+ * Query the FTS index. Returns null when the tool is unusable (missing index,
+ * python error) so the caller can fall back to the bounded message scan.
+ */
+async function searchSessionIndex(
+  query: string,
+  directory?: string,
+): Promise<SessionSearchHit[] | null> {
+  let stdout: string;
+  try {
+    ({ stdout } = await execFileAsync(
+      sessionIndexScript(),
+      ["search", query, "--json", "-n", "20", "--max-level", sessionIndexMaxLevel()],
+      { timeout: SESSION_INDEX_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 },
+    ));
+  } catch (error) {
+    const failed = error as { stdout?: string; code?: number; message?: string };
+    if (failed.code === 1 && failed.stdout) {
+      // Exit code 1 means "ran fine, nothing matched".
+      stdout = failed.stdout;
+    } else {
+      logger.warn("[SessionSearch] Index search unavailable, falling back to scan:", failed.message);
+      return null;
+    }
+  }
+
+  try {
+    const parsed = JSON.parse(stdout) as {
+      sessions?: Array<{
+        id: string;
+        title?: string;
+        directory?: string;
+        updated?: number;
+        titleMatch?: boolean;
+        matches?: Array<{ snippet?: string }>;
+      }>;
+    };
+
+    const hits: SessionSearchHit[] = (parsed.sessions ?? []).map((hit) => ({
+      id: hit.id,
+      title: hit.title ?? "",
+      directory: hit.directory ?? "",
+      updated: hit.updated ?? 0,
+      matchedIn: hit.titleMatch ? "title" : "messages",
+      snippet: hit.matches?.[0]?.snippet?.replace(/<<|>>/g, "").replace(/\s+/g, " ").trim(),
+    }));
+
+    // Same project first: that is the lane the user is usually sitting in.
+    return directory
+      ? [...hits].sort((a, b) => Number(b.directory === directory) - Number(a.directory === directory))
+      : hits;
+  } catch (error) {
+    logger.warn("[SessionSearch] Index search returned unparsable output:", error);
+    return null;
+  }
+}
+
 export async function deepSearchSessions(
   query: string,
   options: { directory?: string; sessionLimit?: number; budgetMs?: number } = {},
@@ -139,6 +219,11 @@ export async function deepSearchSessions(
   const trimmed = query.trim();
   if (trimmed.length === 0) {
     return { hits: [], truncated: false };
+  }
+
+  const indexed = await searchSessionIndex(trimmed, options.directory);
+  if (indexed !== null) {
+    return { hits: indexed, truncated: false };
   }
 
   const sessionLimit = options.sessionLimit ?? DEEP_SCAN_SESSION_LIMIT;

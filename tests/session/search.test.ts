@@ -38,6 +38,9 @@ describe("session/search", () => {
     mocked.sessionListMock.mockReset();
     mocked.firstHistoryMock.mockReset();
     mocked.lastHistoryMock.mockReset();
+    // Never let a test read the real FTS index: the scan paths below are what
+    // is under test, and the index is whole-machine state.
+    vi.stubEnv("SESSION_INDEX_SCRIPT", "/nonexistent/session-index.py");
   });
 
   it("folds diacritics so jurisprudencia finds jurisprudência", () => {

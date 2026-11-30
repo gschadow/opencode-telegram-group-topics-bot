@@ -47,7 +47,7 @@ import {
 import { getTopicBindingBySessionId, registerTopicSessionBinding } from "../../topic/manager.js";
 import { TOPIC_COLORS } from "../../topic/colors.js";
 import { formatTopicTitle } from "../../topic/title-format.js";
-import { buildTopicThreadLink } from "../utils/topic-link.js";
+import { buildTopicThreadLink, buildTopicThreadLinkForChatId } from "../utils/topic-link.js";
 import { sendLastSessionMessage } from "./last-message.js";
 import { deepSearchSessions, searchSessionTitles, type SessionSearchHit } from "../../session/search.js";
 
@@ -290,11 +290,15 @@ function topicLinkForSession(ctx: Context, sessionId: string): string | null {
   }
 
   const binding = getTopicBindingBySessionId(sessionId);
-  if (!binding || binding.chatId !== ctx.chat.id) {
+  if (!binding) {
     return null;
   }
 
-  return buildTopicThreadLink(ctx.chat, binding.threadId);
+  // A hit usually lives in another group than the one being typed in, so build
+  // the link from the binding's chat id rather than from the current chat.
+  return binding.chatId === ctx.chat.id
+    ? buildTopicThreadLink(ctx.chat, binding.threadId)
+    : buildTopicThreadLinkForChatId(binding.chatId, binding.threadId);
 }
 
 function formatSearchHits(ctx: Context, hits: SessionSearchHit[]): string {

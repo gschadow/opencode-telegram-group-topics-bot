@@ -34,7 +34,7 @@ describe("bot/utils/sender-origin", () => {
     );
 
     expect(header).toBe(
-      '[Telegram] Gunther Schadow (@gschadow) says through group "Test Group", chat id -100123, thread 555:',
+      '[Telegram] Gunther Schadow (@gschadow) says through group "Test Group", chat id -100123, thread 555. Your reply in this session is delivered to this Telegram chat automatically — answer normally; do not resend it with telegram_send_text (attachments use telegram_send_file).',
     );
   });
 
@@ -51,7 +51,7 @@ describe("bot/utils/sender-origin", () => {
     );
 
     expect(header).toBe(
-      '[Telegram] Gunther Schadow (@gschadow) says through group "Test Group", chat id -100123:',
+      '[Telegram] Gunther Schadow (@gschadow) says through group "Test Group", chat id -100123. Your reply in this session is delivered to this Telegram chat automatically — answer normally; do not resend it with telegram_send_text (attachments use telegram_send_file).',
     );
   });
 
@@ -72,7 +72,7 @@ describe("bot/utils/sender-origin", () => {
     );
 
     expect(header).toBe(
-      "[Telegram] @gunther says through private chat, chat id 7380128754:",
+      "[Telegram] @gunther says through private chat, chat id 7380128754. Your reply in this session is delivered to this Telegram chat automatically — answer normally; do not resend it with telegram_send_text (attachments use telegram_send_file).",
     );
 
     const noUsername = buildSenderOriginHeader(
@@ -83,7 +83,7 @@ describe("bot/utils/sender-origin", () => {
       }),
     );
 
-    expect(noUsername).toBe("[Telegram] user 7380128754 says through private chat, chat id 7380128754:");
+    expect(noUsername).toBe("[Telegram] user 7380128754 says through private chat, chat id 7380128754. Your reply in this session is delivered to this Telegram chat automatically — answer normally; do not resend it with telegram_send_text (attachments use telegram_send_file).");
   });
 
   it("returns an empty string when sender or chat is missing", () => {

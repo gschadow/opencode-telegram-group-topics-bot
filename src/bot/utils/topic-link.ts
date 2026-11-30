@@ -47,3 +47,28 @@ export function buildTopicThreadLink(
   const internalId = getInternalSupergroupId(chat.id);
   return `${TELEGRAM_URL.BASE}${TELEGRAM_URL.PRIVATE_SUPERGROUP_PATH}/${internalId}/${threadId}`;
 }
+
+/**
+ * Topic link for a supergroup we only know by id (no Chat object at hand).
+ * Used by session search: a hit often lives in a topic of *another* group, and
+ * a tappable link into that group is the whole point of the locator. Private
+ * supergroup ids (-100…) are the only ones this can address.
+ */
+export function buildTopicThreadLinkForChatId(
+  chatId: number | string,
+  threadId: number,
+): string | null {
+  const numeric = typeof chatId === "string" ? Number(chatId) : chatId;
+  if (!Number.isFinite(numeric)) {
+    return null;
+  }
+
+  const absoluteId = Math.abs(numeric).toString();
+  if (!absoluteId.startsWith(TELEGRAM_CHAT_ID_PREFIX.PRIVATE_SUPERGROUP)) {
+    return null;
+  }
+
+  return `${TELEGRAM_URL.BASE}${TELEGRAM_URL.PRIVATE_SUPERGROUP_PATH}/${getInternalSupergroupId(
+    numeric,
+  )}/${threadId}`;
+}
