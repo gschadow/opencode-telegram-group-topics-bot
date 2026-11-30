@@ -13,6 +13,7 @@ import { t } from "../../i18n/index.js";
 import { getScopeFromContext, getThreadSendOptions } from "../scope.js";
 import { buildTopicThreadLink } from "../utils/topic-link.js";
 import { processUserPrompt, type ProcessPromptDeps } from "./prompt.js";
+import { runNewCommand } from "../commands/new.js";
 
 /**
  * Handles the three buttons of the redundant-session gate. The prompt was held
@@ -36,25 +37,38 @@ export async function handleSessionGateCallback(
     return true;
   }
 
-  if (parsed.action === "continue") {
-    await ctx.answerCallbackQuery({ text: t("gate.callback_done") }).catch(() => {});
-    await processUserPrompt(ctx, pending.text, deps, pending.fileParts, {
+  const textFor = (withPreamble: boolean): string => {
+    if (!withPreamble) {
+      return pending.text;
+    }
+    return `${buildComparePreamble(pending.hits)}\n\n--- message from Gunther ---\n${pending.text}`;
+  };
+
+  // `/new <text>` was held before anything was created, so continuing is the
+  // original command, not a prompt into a session that already exists.
+  const continuePrompt = async (withPreamble: boolean): Promise<void> => {
+    if (pending.kind === "new") {
+      await runNewCommand(ctx, deps, {
+        initialPrompt: textFor(withPreamble),
+        skipGate: true,
+      });
+      return;
+    }
+    await processUserPrompt(ctx, textFor(withPreamble), deps, pending.fileParts, {
       responseMode: pending.responseMode,
       skipGate: true,
     });
+  };
+
+  if (parsed.action === "continue") {
+    await ctx.answerCallbackQuery({ text: t("gate.callback_done") }).catch(() => {});
+    await continuePrompt(false);
     return true;
   }
 
   if (parsed.action === "compare") {
     await ctx.answerCallbackQuery({ text: t("gate.callback_done") }).catch(() => {});
-    const preamble = buildComparePreamble(pending.hits);
-    await processUserPrompt(
-      ctx,
-      `${preamble}\n\n--- message from Gunther ---\n${pending.text}`,
-      deps,
-      pending.fileParts,
-      { responseMode: pending.responseMode, skipGate: true },
-    );
+    await continuePrompt(true);
     return true;
   }
 

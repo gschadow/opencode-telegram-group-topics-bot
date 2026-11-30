@@ -59,6 +59,11 @@ export interface PendingGatePrompt {
   responseMode: "text_only" | "text_and_tts";
   hits: GateHit[];
   createdAt: number;
+  /**
+   * "new" means the prompt came as `/new <text>` and no session or topic was
+   * created yet: continuing must run the /new flow, not the prompt flow.
+   */
+  kind?: "prompt" | "new";
 }
 
 const pendingByToken = new Map<string, PendingGatePrompt>();

@@ -38,6 +38,7 @@ import {
   formatGateMessage,
   stashGatePrompt,
 } from "../../session/gate.js";
+import { loadFirstSessionHistoryItems } from "../../session/history.js";
 import { getScheduledTaskTopicByChatAndThread } from "../../scheduled-task/store.js";
 import { assistantRunState } from "../assistant-run-state.js";
 import { buildSenderOriginHeader } from "../utils/sender-origin.js";
@@ -250,6 +251,31 @@ function resetMismatchedSessionContextForScope(scopeKey: string): void {
   clearSession(scopeKey);
 }
 
+/**
+ * Sessions known to have at least one message. The gate only looks at a
+ * session's first message; remembering the answer costs one history read per
+ * session instead of one per prompt.
+ */
+const sessionsWithMessages = new Set<string>();
+
+async function sessionHasMessages(sessionId: string, directory: string): Promise<boolean> {
+  if (sessionsWithMessages.has(sessionId)) {
+    return true;
+  }
+  try {
+    const items = await loadFirstSessionHistoryItems(sessionId, directory, 1);
+    if (items.length > 0) {
+      sessionsWithMessages.add(sessionId);
+      return true;
+    }
+    return false;
+  } catch (error) {
+    // Never block a prompt because the history read failed: fail open.
+    logger.debug(`[SessionGate] Could not read history of ${sessionId}:`, error);
+    return true;
+  }
+}
+
 export interface ProcessPromptDeps {
   bot: Bot<Context>;
   ensureEventSubscription: (directory: string) => Promise<void>;
@@ -334,8 +360,14 @@ export async function processUserPrompt(
   // Redundant-session gate: a brand-new session whose request already has a
   // home somewhere else. Hold the prompt before the session exists, so the
   // user can compare, continue here, or forward it — no session is created and
-  // nothing has to be deleted afterwards.
-  if (!currentSession && !options.skipGate && text.trim().length >= GATE_MIN_TEXT_LENGTH) {
+  // nothing has to be deleted afterwards. `/new` creates the topic and session
+  // eagerly, so "new" also means "this session has no messages yet".
+  const gateApplies =
+    !options.skipGate &&
+    text.trim().length >= GATE_MIN_TEXT_LENGTH &&
+    (!currentSession || !(await sessionHasMessages(currentSession.id, currentSession.directory)));
+
+  if (gateApplies) {
     const candidates = await findSimilarSessions(text, {
       directory: currentProject.worktree,
     });
@@ -486,6 +518,7 @@ export async function processUserPrompt(
       textWithOrigin,
       fileParts,
     );
+    sessionsWithMessages.add(currentSession.id);
     submitPromptRequest(
       bot,
       currentSession.id,

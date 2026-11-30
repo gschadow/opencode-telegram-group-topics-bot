@@ -49,6 +49,13 @@ import {
   clearPromptResponseMode,
   getDefaultPromptResponseMode,
 } from "../handlers/prompt.js";
+import {
+  GATE_MIN_TEXT_LENGTH,
+  buildGateKeyboard,
+  findSimilarSessions,
+  formatGateMessage,
+  stashGatePrompt,
+} from "../../session/gate.js";
 
 const NEW_COMMAND_TOPIC_SYNC = {
   TITLE_POLL_ATTEMPTS: 8,
@@ -59,7 +66,7 @@ interface NewCommandDeps {
   ensureEventSubscription: (directory: string) => Promise<void>;
 }
 
-function parseNewCommandPrompt(ctx: CommandContext<Context>): string {
+function parseNewCommandPrompt(ctx: Context): string {
   const text = ctx.message?.text ?? "";
   const parts = text.trim().split(/\s+/);
   if (parts.length <= 1) {
@@ -74,7 +81,7 @@ function wait(ms: number): Promise<void> {
 }
 
 async function pollSessionTitleAndSyncTopic(
-  ctx: CommandContext<Context>,
+  ctx: Context,
   sessionId: string,
   directory: string,
 ): Promise<void> {
@@ -105,7 +112,7 @@ async function pollSessionTitleAndSyncTopic(
   }
 }
 
-function isGeneralForumScope(ctx: CommandContext<Context>): boolean {
+function isGeneralForumScope(ctx: Context): boolean {
   const scope = getScopeFromContext(ctx);
   const isForumEnabled =
     ctx.chat?.type === CHAT_TYPE.SUPERGROUP &&
@@ -134,253 +141,299 @@ function getErrorText(error: unknown): string {
 
 export function createNewCommand(deps: NewCommandDeps) {
   return async function newCommand(ctx: CommandContext<Context>): Promise<void> {
-    try {
-      const scope = getScopeFromContext(ctx);
-      const scopeKey = scope?.key ?? GLOBAL_SCOPE_KEY;
+    await runNewCommand(ctx, deps);
+  };
+}
 
-      // /new makes any pending questionnaire moot — dismiss it (and delete its
-      // message) before doing anything else.
-      if (questionManager.isActive(scopeKey)) {
-        const questionMessageIds = questionManager.getMessageIds(scopeKey);
-        for (const messageId of questionMessageIds) {
-          if (ctx.chat?.id) {
-            await ctx.api.deleteMessage(ctx.chat.id, messageId).catch(() => {});
-          }
+/**
+ * Exported so the redundant-session gate can resume a `/new <text>` that it
+ * held: nothing was created while the gate was open, so continuing is exactly
+ * the original command with the same text.
+ */
+export async function runNewCommand(
+  ctx: Context,
+  deps: NewCommandDeps,
+  options: { initialPrompt?: string; skipGate?: boolean } = {},
+): Promise<void> {
+  try {
+    const scope = getScopeFromContext(ctx);
+    const scopeKey = scope?.key ?? GLOBAL_SCOPE_KEY;
+
+    // /new makes any pending questionnaire moot — dismiss it (and delete its
+    // message) before doing anything else.
+    if (questionManager.isActive(scopeKey)) {
+      const questionMessageIds = questionManager.getMessageIds(scopeKey);
+      for (const messageId of questionMessageIds) {
+        if (ctx.chat?.id) {
+          await ctx.api.deleteMessage(ctx.chat.id, messageId).catch(() => {});
         }
-        clearAllInteractionState(INTERACTION_CLEAR_REASON.SESSION_CREATED, scopeKey);
-        logger.info(`[NewCommand] Dismissed active questionnaire for scope ${scopeKey}`);
       }
+      clearAllInteractionState(INTERACTION_CLEAR_REASON.SESSION_CREATED, scopeKey);
+      logger.info(`[NewCommand] Dismissed active questionnaire for scope ${scopeKey}`);
+    }
 
-      if (isTopicScope(scope)) {
-        await ctx.reply(t(BOT_I18N_KEY.NEW_TOPIC_ONLY_IN_GENERAL));
-        return;
-      }
+    if (isTopicScope(scope)) {
+      await ctx.reply(t(BOT_I18N_KEY.NEW_TOPIC_ONLY_IN_GENERAL));
+      return;
+    }
 
-      const currentProject = getCurrentProject(scopeKey);
-      if (!currentProject) {
-        await ctx.reply(t("new.project_not_selected"));
-        return;
-      }
+    const currentProject = getCurrentProject(scopeKey);
+    if (!currentProject) {
+      await ctx.reply(t("new.project_not_selected"));
+      return;
+    }
 
-      logger.debug("[Bot] Creating new session", {
-        scopeKey,
-        project: currentProject.worktree,
-        forum: isGeneralForumScope(ctx),
+    const initialPrompt = options.initialPrompt ?? parseNewCommandPrompt(ctx);
+
+    // Redundant-session gate. `/new <text>` is the explicit "start a session
+    // for this" path, so it is exactly where a duplicate starts. Run before
+    // anything is created: on a hit the command is held, not half-executed.
+    if (!options.skipGate && initialPrompt.trim().length >= GATE_MIN_TEXT_LENGTH) {
+      const candidates = await findSimilarSessions(initialPrompt, {
+        directory: currentProject.worktree,
       });
+      if (candidates.length > 0) {
+        const pending = stashGatePrompt({
+          scopeKey,
+          chatId: ctx.chat!.id,
+          threadId: scope?.threadId ?? null,
+          text: initialPrompt,
+          fileParts: [],
+          responseMode: getDefaultPromptResponseMode(),
+          hits: candidates,
+          kind: "new",
+        });
 
-      const groupModel = getGroupDefaultModelForScope(scopeKey);
-      const { data: session, error } = groupModel
-        ? await sessionCreateInDirectory(currentProject.worktree, { model: groupModel })
-        : await sessionCreateInDirectory(currentProject.worktree);
-
-      if (error || !session) {
-        await ctx.reply(t("new.create_error"));
-        return;
-      }
-
-      const initialPrompt = parseNewCommandPrompt(ctx);
-
-      // Non-forum groups and DMs: just create a session without a Telegram topic
-      if (!isGeneralForumScope(ctx)) {
-        const sessionInfo: SessionInfo = {
-          id: session.id,
-          title: session.title,
-          directory: currentProject.worktree,
-        };
-        clearAllInteractionState(INTERACTION_CLEAR_REASON.SESSION_CREATED, scopeKey);
-        setCurrentSession(sessionInfo, scopeKey);
-        await ingestSessionInfoForCache(session);
-        await ctx.reply(
-          t("new.created", { title: session.title }),
-          getThreadSendOptions(scope?.threadId ?? null),
+        await ctx.reply(formatGateMessage(candidates), {
+          parse_mode: "HTML",
+          reply_markup: buildGateKeyboard(candidates, pending.token),
+          ...getThreadSendOptions(scope?.threadId ?? null),
+        });
+        logger.info(
+          `[SessionGate] Held /new prompt in ${scopeKey}: ${candidates
+            .map((hit) => `${hit.id}(${Math.round(hit.coverage * 100)}%)`)
+            .join(", ")}`,
         );
         return;
       }
+    }
 
-      const topicTitle = formatTopicTitle(session.title, session.title);
+    logger.debug("[Bot] Creating new session", {
+      scopeKey,
+      project: currentProject.worktree,
+      forum: isGeneralForumScope(ctx),
+    });
 
-      const createdTopic = await (async () => {
-        try {
-          return await ctx.api.createForumTopic(ctx.chat!.id, topicTitle, {
-            icon_color: TOPIC_COLORS.BLUE,
-          });
-        } catch (error) {
-          logger.error("[Bot] Error creating forum topic for new session", error);
-          const errorText = getErrorText(error);
+    const groupModel = getGroupDefaultModelForScope(scopeKey);
+    const { data: session, error } = groupModel
+      ? await sessionCreateInDirectory(currentProject.worktree, { model: groupModel })
+      : await sessionCreateInDirectory(currentProject.worktree);
 
-          if (errorText.includes(TELEGRAM_ERROR_MARKER.NOT_ENOUGH_RIGHTS_CREATE_TOPIC)) {
-            await ctx.reply(t(BOT_I18N_KEY.NEW_TOPIC_CREATE_NO_RIGHTS));
-            return null;
-          }
+    if (error || !session) {
+      await ctx.reply(t("new.create_error"));
+      return;
+    }
 
-          await ctx.reply(t(BOT_I18N_KEY.NEW_TOPIC_CREATE_ERROR));
-          return null;
-        }
-      })();
-
-      if (!createdTopic) {
-        return;
-      }
-
-      const topicThreadId = createdTopic.message_thread_id;
-      const topicScopeKey = createScopeKeyFromParams({
-        chatId: ctx.chat!.id,
-        threadId: topicThreadId,
-        context: SCOPE_CONTEXT.GROUP_TOPIC,
-      });
-
+    // Non-forum groups and DMs: just create a session without a Telegram topic
+    if (!isGeneralForumScope(ctx)) {
       const sessionInfo: SessionInfo = {
         id: session.id,
         title: session.title,
         directory: currentProject.worktree,
       };
+      clearAllInteractionState(INTERACTION_CLEAR_REASON.SESSION_CREATED, scopeKey);
+      setCurrentSession(sessionInfo, scopeKey);
+      await ingestSessionInfoForCache(session);
+      await ctx.reply(
+        t("new.created", { title: session.title }),
+        getThreadSendOptions(scope?.threadId ?? null),
+      );
+      return;
+    }
 
-      setCurrentProject(currentProject, topicScopeKey);
-      setCurrentSession(sessionInfo, topicScopeKey);
-      setCurrentAgent(await resolveProjectAgent(getStoredAgent(scopeKey), scopeKey), topicScopeKey);
+    const topicTitle = formatTopicTitle(session.title, session.title);
 
-      registerTopicSessionBinding({
-        scopeKey: topicScopeKey,
-        chatId: ctx.chat!.id,
-        threadId: topicThreadId,
-        sessionId: session.id,
-        projectId: currentProject.id,
-        projectWorktree: currentProject.worktree,
-        topicName: topicTitle,
-        status: TOPIC_SESSION_STATUS.ACTIVE,
+    const createdTopic = await (async () => {
+      try {
+        return await ctx.api.createForumTopic(ctx.chat!.id, topicTitle, {
+          icon_color: TOPIC_COLORS.BLUE,
+        });
+      } catch (error) {
+        logger.error("[Bot] Error creating forum topic for new session", error);
+        const errorText = getErrorText(error);
+
+        if (errorText.includes(TELEGRAM_ERROR_MARKER.NOT_ENOUGH_RIGHTS_CREATE_TOPIC)) {
+          await ctx.reply(t(BOT_I18N_KEY.NEW_TOPIC_CREATE_NO_RIGHTS));
+          return null;
+        }
+
+        await ctx.reply(t(BOT_I18N_KEY.NEW_TOPIC_CREATE_ERROR));
+        return null;
+      }
+    })();
+
+    if (!createdTopic) {
+      return;
+    }
+
+    const topicThreadId = createdTopic.message_thread_id;
+    const topicScopeKey = createScopeKeyFromParams({
+      chatId: ctx.chat!.id,
+      threadId: topicThreadId,
+      context: SCOPE_CONTEXT.GROUP_TOPIC,
+    });
+
+    const sessionInfo: SessionInfo = {
+      id: session.id,
+      title: session.title,
+      directory: currentProject.worktree,
+    };
+
+    setCurrentProject(currentProject, topicScopeKey);
+    setCurrentSession(sessionInfo, topicScopeKey);
+    setCurrentAgent(await resolveProjectAgent(getStoredAgent(scopeKey), scopeKey), topicScopeKey);
+
+    registerTopicSessionBinding({
+      scopeKey: topicScopeKey,
+      chatId: ctx.chat!.id,
+      threadId: topicThreadId,
+      sessionId: session.id,
+      projectId: currentProject.id,
+      projectWorktree: currentProject.worktree,
+      topicName: topicTitle,
+      status: TOPIC_SESSION_STATUS.ACTIVE,
+    });
+
+    await deps.ensureEventSubscription(currentProject.worktree);
+
+    summaryAggregator.setSession(session.id);
+    clearAllInteractionState(INTERACTION_CLEAR_REASON.SESSION_CREATED, topicScopeKey);
+    await ingestSessionInfoForCache(session);
+
+    if (!pinnedMessageManager.isInitialized(topicScopeKey)) {
+      pinnedMessageManager.initialize(ctx.api, ctx.chat!.id, topicScopeKey, topicThreadId);
+    }
+
+    keyboardManager.initialize(ctx.api, ctx.chat!.id, topicScopeKey);
+
+    try {
+      await pinnedMessageManager.onSessionChange(session.id, session.title, topicScopeKey);
+    } catch (errorOnPinned) {
+      logger.error("[Bot] Error creating pinned message for new topic", errorOnPinned);
+    }
+
+    if (pinnedMessageManager.getContextLimit(topicScopeKey) === 0) {
+      await pinnedMessageManager.refreshContextLimit(topicScopeKey);
+    }
+
+    const currentAgent = await resolveProjectAgent(getStoredAgent(topicScopeKey), topicScopeKey);
+    const currentModel = getStoredModel(topicScopeKey);
+    const contextInfo =
+      pinnedMessageManager.getContextInfo(topicScopeKey) ??
+      keyboardManager.getContextInfo(topicScopeKey) ??
+      (pinnedMessageManager.getContextLimit(topicScopeKey) > 0
+        ? { tokensUsed: 0, tokensLimit: pinnedMessageManager.getContextLimit(topicScopeKey) }
+        : null);
+    const variantName = formatVariantForButton(currentModel.variant || "default");
+    const keyboard = createMainKeyboard(
+      currentAgent,
+      currentModel,
+      contextInfo ?? undefined,
+      variantName,
+    );
+
+    const topicReadyMessage = await ctx.api.sendMessage(
+      ctx.chat!.id,
+      t(BOT_I18N_KEY.NEW_TOPIC_CREATED, { title: session.title }),
+      {
+        ...getThreadSendOptions(topicThreadId),
+        reply_markup: keyboard,
+      },
+    );
+
+    const topicMessageLink = buildTopicMessageLink(ctx.chat, topicReadyMessage.message_id);
+    const generalReplyText = topicMessageLink
+      ? `${t(BOT_I18N_KEY.NEW_GENERAL_CREATED)}\n${t(BOT_I18N_KEY.NEW_GENERAL_OPEN_LINK, { url: topicMessageLink })}`
+      : t(BOT_I18N_KEY.NEW_TOPIC_CREATE_ERROR);
+
+    await ctx.reply(generalReplyText, getThreadSendOptions(scope?.threadId ?? null));
+
+    if (initialPrompt.length > 0) {
+      await ctx.api.sendMessage(ctx.chat!.id, `${t("sessions.preview.you")}\n${initialPrompt}`, {
+        ...getThreadSendOptions(topicThreadId),
       });
 
-      await deps.ensureEventSubscription(currentProject.worktree);
+      // A fresh session inherits model and agent from the project
+      // configuration; the bot never pushes its own values into a session.
+      const promptOptions: {
+        sessionID: string;
+        directory: string;
+        parts: TextPartInput[];
+      } = {
+        sessionID: session.id,
+        directory: currentProject.worktree,
+        parts: [{ type: "text", text: initialPrompt }],
+      };
 
-      summaryAggregator.setSession(session.id);
-      clearAllInteractionState(INTERACTION_CLEAR_REASON.SESSION_CREATED, topicScopeKey);
-      await ingestSessionInfoForCache(session);
-
-      if (!pinnedMessageManager.isInitialized(topicScopeKey)) {
-        pinnedMessageManager.initialize(ctx.api, ctx.chat!.id, topicScopeKey, topicThreadId);
-      }
-
-      keyboardManager.initialize(ctx.api, ctx.chat!.id, topicScopeKey);
-
-      try {
-        await pinnedMessageManager.onSessionChange(session.id, session.title, topicScopeKey);
-      } catch (errorOnPinned) {
-        logger.error("[Bot] Error creating pinned message for new topic", errorOnPinned);
-      }
-
-      if (pinnedMessageManager.getContextLimit(topicScopeKey) === 0) {
-        await pinnedMessageManager.refreshContextLimit(topicScopeKey);
-      }
-
-      const currentAgent = await resolveProjectAgent(getStoredAgent(topicScopeKey), topicScopeKey);
-      const currentModel = getStoredModel(topicScopeKey);
-      const contextInfo =
-        pinnedMessageManager.getContextInfo(topicScopeKey) ??
-        keyboardManager.getContextInfo(topicScopeKey) ??
-        (pinnedMessageManager.getContextLimit(topicScopeKey) > 0
-          ? { tokensUsed: 0, tokensLimit: pinnedMessageManager.getContextLimit(topicScopeKey) }
-          : null);
-      const variantName = formatVariantForButton(currentModel.variant || "default");
-      const keyboard = createMainKeyboard(
-        currentAgent,
-        currentModel,
-        contextInfo ?? undefined,
-        variantName,
-      );
-
-      const topicReadyMessage = await ctx.api.sendMessage(
-        ctx.chat!.id,
-        t(BOT_I18N_KEY.NEW_TOPIC_CREATED, { title: session.title }),
-        {
-          ...getThreadSendOptions(topicThreadId),
-          reply_markup: keyboard,
+      safeBackgroundTask({
+        taskName: "new.session.promptAsync",
+        task: () => {
+          activatePromptResponseMode(session.id, getDefaultPromptResponseMode());
+          return opencodeClient.session.promptAsync(promptOptions);
         },
-      );
+        onSuccess: async ({ error: promptError }) => {
+          if (!promptError) {
+            return;
+          }
 
-      const topicMessageLink = buildTopicMessageLink(ctx.chat, topicReadyMessage.message_id);
-      const generalReplyText = topicMessageLink
-        ? `${t(BOT_I18N_KEY.NEW_GENERAL_CREATED)}\n${t(BOT_I18N_KEY.NEW_GENERAL_OPEN_LINK, { url: topicMessageLink })}`
-        : t(BOT_I18N_KEY.NEW_TOPIC_CREATE_ERROR);
+          clearPromptResponseMode(session.id);
 
-      await ctx.reply(generalReplyText, getThreadSendOptions(scope?.threadId ?? null));
+          const errorType = classifyPromptSubmitError(promptError);
+          const errorMessageKey =
+            errorType === "busy"
+              ? "bot.session_busy"
+              : errorType === "session_not_found"
+                ? "bot.prompt_send_error_session_not_found"
+                : "bot.prompt_send_error";
 
-      if (initialPrompt.length > 0) {
-        await ctx.api.sendMessage(ctx.chat!.id, `${t("sessions.preview.you")}\n${initialPrompt}`, {
-          ...getThreadSendOptions(topicThreadId),
-        });
+          logger.error("[Bot] OpenCode API returned an error for /new promptAsync", {
+            sessionId: session.id,
+            promptError,
+          });
 
-        // A fresh session inherits model and agent from the project
-        // configuration; the bot never pushes its own values into a session.
-        const promptOptions: {
-          sessionID: string;
-          directory: string;
-          parts: TextPartInput[];
-        } = {
-          sessionID: session.id,
-          directory: currentProject.worktree,
-          parts: [{ type: "text", text: initialPrompt }],
-        };
+          await ctx.api.sendMessage(ctx.chat!.id, t(errorMessageKey), {
+            ...getThreadSendOptions(topicThreadId),
+          });
+        },
+        onError: async (promptError) => {
+          clearPromptResponseMode(session.id);
 
-        safeBackgroundTask({
-          taskName: "new.session.promptAsync",
-          task: () => {
-            activatePromptResponseMode(session.id, getDefaultPromptResponseMode());
-            return opencodeClient.session.promptAsync(promptOptions);
-          },
-          onSuccess: async ({ error: promptError }) => {
-            if (!promptError) {
-              return;
-            }
+          const errorType = classifyPromptSubmitError(promptError);
+          const errorMessageKey =
+            errorType === "busy"
+              ? "bot.session_busy"
+              : errorType === "session_not_found"
+                ? "bot.prompt_send_error_session_not_found"
+                : "bot.prompt_send_error";
 
-            clearPromptResponseMode(session.id);
+          logger.error("[Bot] Failed to send promptAsync from /new", {
+            sessionId: session.id,
+            promptError,
+          });
 
-            const errorType = classifyPromptSubmitError(promptError);
-            const errorMessageKey =
-              errorType === "busy"
-                ? "bot.session_busy"
-                : errorType === "session_not_found"
-                  ? "bot.prompt_send_error_session_not_found"
-                  : "bot.prompt_send_error";
+          await ctx.api.sendMessage(ctx.chat!.id, t(errorMessageKey), {
+            ...getThreadSendOptions(topicThreadId),
+          });
+        },
+      });
 
-            logger.error("[Bot] OpenCode API returned an error for /new promptAsync", {
-              sessionId: session.id,
-              promptError,
-            });
-
-            await ctx.api.sendMessage(ctx.chat!.id, t(errorMessageKey), {
-              ...getThreadSendOptions(topicThreadId),
-            });
-          },
-          onError: async (promptError) => {
-            clearPromptResponseMode(session.id);
-
-            const errorType = classifyPromptSubmitError(promptError);
-            const errorMessageKey =
-              errorType === "busy"
-                ? "bot.session_busy"
-                : errorType === "session_not_found"
-                  ? "bot.prompt_send_error_session_not_found"
-                  : "bot.prompt_send_error";
-
-            logger.error("[Bot] Failed to send promptAsync from /new", {
-              sessionId: session.id,
-              promptError,
-            });
-
-            await ctx.api.sendMessage(ctx.chat!.id, t(errorMessageKey), {
-              ...getThreadSendOptions(topicThreadId),
-            });
-          },
-        });
-
-        safeBackgroundTask({
-          taskName: "new.session.topic_title_sync",
-          task: () => pollSessionTitleAndSyncTopic(ctx, session.id, currentProject.worktree),
-        });
-      }
-    } catch (error) {
-      logger.error("[Bot] Error creating session/topic", error);
-      await ctx.reply(t("new.create_error"));
+      safeBackgroundTask({
+        taskName: "new.session.topic_title_sync",
+        task: () => pollSessionTitleAndSyncTopic(ctx, session.id, currentProject.worktree),
+      });
     }
-  };
+  } catch (error) {
+    logger.error("[Bot] Error creating session/topic", error);
+    await ctx.reply(t("new.create_error"));
+  }
 }
