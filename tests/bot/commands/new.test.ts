@@ -132,6 +132,7 @@ vi.mock("../../../src/bot/utils/keyboard.js", () => ({
 
 vi.mock("../../../src/i18n/index.js", () => ({
   t: mocked.tMock,
+  normalizeLocale: (value: string | undefined, fallback: string) => value || fallback,
 }));
 
 vi.mock("../../../src/utils/safe-background-task.js", () => ({
@@ -142,6 +143,7 @@ vi.mock("../../../src/bot/scope.js", () => ({
   GENERAL_TOPIC_THREAD_ID: 1,
   GLOBAL_SCOPE_KEY: "global",
   SCOPE_CONTEXT: {
+    DM: "dm",
     GROUP_GENERAL: "group-general",
     GROUP_TOPIC: "group-topic",
   },
@@ -150,6 +152,7 @@ vi.mock("../../../src/bot/scope.js", () => ({
   getScopeFromKey: mocked.getScopeFromKeyMock,
   getThreadSendOptions: mocked.getThreadSendOptionsMock,
   isTopicScope: mocked.isTopicScopeMock,
+  parseScopeKey: () => null,
 }));
 
 vi.mock("../../../src/topic/colors.js", () => ({

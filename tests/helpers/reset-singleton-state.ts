@@ -45,6 +45,7 @@ export async function resetSingletonState(): Promise<void> {
     { summaryAggregator },
     { keyboardManager },
     { pinnedMessageManager },
+    { jumpPinManager },
     { processManager },
     { taskCreationManager },
     { stopEventListening },
@@ -57,6 +58,7 @@ export async function resetSingletonState(): Promise<void> {
     import("../../src/summary/aggregator.js"),
     import("../../src/keyboard/manager.js"),
     import("../../src/pinned/manager.js"),
+    import("../../src/pinned/jump-pins.js"),
     import("../../src/process/manager.js"),
     import("../../src/scheduled-task/creation-manager.js"),
     import("../../src/opencode/events.js"),
@@ -104,6 +106,8 @@ export async function resetSingletonState(): Promise<void> {
   }
 
   pinned.onKeyboardUpdateCallback = undefined;
+
+  jumpPinManager.__resetForTests();
 
   const process = processManager as unknown as ProcessManagerPrivateState;
   process.state = {

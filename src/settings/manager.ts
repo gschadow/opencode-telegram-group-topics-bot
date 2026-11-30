@@ -32,6 +32,27 @@ export interface ServerProcessInfo {
   startTime: string;
 }
 
+/**
+ * A Telegram message pinned so it can be tapped as a "jump back" target in a
+ * topic: the user prompt it belongs to, who sent it, and when it arrived.
+ */
+export interface JumpPinTarget {
+  messageId: number;
+  userId: number;
+  userName: string;
+  at: number;
+}
+
+/**
+ * The two jump pins kept per group scope: the owner's last prompt and the last
+ * prompt written by anybody else. The topic title already carries the session
+ * title, so these replace the need to scroll back to find where a turn began.
+ */
+export interface JumpPinsState {
+  mine?: JumpPinTarget;
+  others?: JumpPinTarget;
+}
+
 export interface SessionDirectoryCacheInfo {
   version: 1;
   lastSyncedUpdatedAt: number;
@@ -71,6 +92,7 @@ export interface ScopeState {
   agent?: string;
   model?: ModelInfo;
   pinnedMessageId?: number;
+  jumpPins?: JumpPinsState;
   ttsEnabled?: boolean;
 }
 
@@ -124,6 +146,7 @@ interface SettingsIndexes {
   scopedAgents: Record<string, string>;
   scopedModels: Record<string, ModelInfo>;
   scopedPinnedMessageIds: Record<string, number>;
+  scopedJumpPins: Record<string, JumpPinsState>;
   scopedTtsEnabled: Record<string, boolean>;
   topicSessionBindings: Record<string, TopicSessionBinding>;
 }
@@ -139,6 +162,7 @@ function createEmptyIndexes(): SettingsIndexes {
     scopedAgents: {},
     scopedModels: {},
     scopedPinnedMessageIds: {},
+    scopedJumpPins: {},
     scopedTtsEnabled: {},
     topicSessionBindings: {},
   };
@@ -705,6 +729,45 @@ function sanitizeLegacyTopicSessionBindings(
   return Object.fromEntries(entries);
 }
 
+function sanitizeJumpPinTarget(value: unknown): JumpPinTarget | undefined {
+  if (!isObject(value)) {
+    return undefined;
+  }
+
+  const messageId = value.messageId;
+  const userId = value.userId;
+  if (
+    typeof messageId !== "number" ||
+    !Number.isInteger(messageId) ||
+    messageId <= 0 ||
+    typeof userId !== "number" ||
+    !Number.isInteger(userId)
+  ) {
+    return undefined;
+  }
+
+  return {
+    messageId,
+    userId,
+    userName: typeof value.userName === "string" ? value.userName : "",
+    at: typeof value.at === "number" ? value.at : 0,
+  };
+}
+
+function sanitizeJumpPins(value: unknown): JumpPinsState | undefined {
+  if (!isObject(value)) {
+    return undefined;
+  }
+
+  const mine = sanitizeJumpPinTarget(value.mine);
+  const others = sanitizeJumpPinTarget(value.others);
+  if (!mine && !others) {
+    return undefined;
+  }
+
+  return { mine, others };
+}
+
 function sanitizeScopeState(value: unknown): ScopeState | undefined {
   if (!isObject(value)) {
     return undefined;
@@ -716,6 +779,7 @@ function sanitizeScopeState(value: unknown): ScopeState | undefined {
   const model = sanitizeModelInfo(value.model);
   const pinnedMessageId =
     typeof value.pinnedMessageId === "number" ? value.pinnedMessageId : undefined;
+  const jumpPins = sanitizeJumpPins(value.jumpPins);
   const ttsEnabled = typeof value.ttsEnabled === "boolean" ? value.ttsEnabled : undefined;
 
   if (
@@ -724,6 +788,7 @@ function sanitizeScopeState(value: unknown): ScopeState | undefined {
     !agent &&
     !model &&
     pinnedMessageId === undefined &&
+    !jumpPins &&
     ttsEnabled === undefined
   ) {
     return undefined;
@@ -735,6 +800,7 @@ function sanitizeScopeState(value: unknown): ScopeState | undefined {
     agent,
     model,
     pinnedMessageId,
+    jumpPins,
     ttsEnabled,
   };
 }
@@ -894,6 +960,7 @@ function isEmptyScopeState(state: ScopeState | TopicScopeState | undefined): boo
     state.agent === undefined &&
     state.model === undefined &&
     state.pinnedMessageId === undefined &&
+    state.jumpPins === undefined &&
     state.ttsEnabled === undefined &&
     (!("binding" in state) || state.binding === undefined)
   );
@@ -1022,6 +1089,13 @@ function rebuildIndexes(settings: Settings): SettingsIndexes {
 
     if (state.pinnedMessageId !== undefined) {
       indexes.scopedPinnedMessageIds[scopeKey] = state.pinnedMessageId;
+    }
+
+    if (state.jumpPins) {
+      indexes.scopedJumpPins[scopeKey] = {
+        mine: state.jumpPins.mine ? { ...state.jumpPins.mine } : undefined,
+        others: state.jumpPins.others ? { ...state.jumpPins.others } : undefined,
+      };
     }
 
     if (state.ttsEnabled !== undefined) {
@@ -1391,6 +1465,14 @@ export function setScopedPinnedMessageId(scopeKey: string, messageId: number): v
 
 export function clearScopedPinnedMessageId(scopeKey: string): void {
   updateScopeState(scopeKey, "pinnedMessageId", undefined);
+}
+
+export function getJumpPins(scopeKey: string): JumpPinsState | undefined {
+  return getScopedMap(currentIndexes.scopedJumpPins, normalizeScopeKey(scopeKey));
+}
+
+export function setJumpPins(scopeKey: string, state: JumpPinsState | undefined): void {
+  updateScopeState(scopeKey, "jumpPins", state);
 }
 
 export function isTtsEnabled(scopeKey: string = GLOBAL_SCOPE_KEY): boolean {

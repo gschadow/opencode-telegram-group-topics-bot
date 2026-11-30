@@ -13,7 +13,12 @@ import { readSessionModel } from "../model/session-state.js";
 import { getCurrentSession, setCurrentSession } from "../session/manager.js";
 import type { FileChange, PinnedMessageState, TokensInfo } from "./types.js";
 import { t } from "../i18n/index.js";
-import { getThreadIdFromScopeKey, getThreadSendOptions } from "../bot/scope.js";
+import {
+  getThreadIdFromScopeKey,
+  getThreadSendOptions,
+  parseScopeKey,
+  SCOPE_CONTEXT,
+} from "../bot/scope.js";
 import { contextStateManager } from "../context/manager.js";
 import { getTelegramRetryAfterMs } from "../bot/utils/send-with-markdown-fallback.js";
 import { formatCost, formatTokenCount } from "../bot/utils/format.js";
@@ -579,8 +584,17 @@ class PinnedMessageManager {
       ? `${state.projectName}: ${state.projectBranch}`
       : state.projectName;
 
-    const lines = [
-      `${state.sessionTitle}`,
+    const lines: string[] = [];
+
+    // In a forum topic the topic title *is* the session title (kept in sync by
+    // the title sync), so repeating it in the panel wastes the first line. The
+    // General lane and DMs have no topic title, so they keep it.
+    const isForumTopic = parseScopeKey(scopeKey)?.context === SCOPE_CONTEXT.GROUP_TOPIC;
+    if (!isForumTopic) {
+      lines.push(`${state.sessionTitle}`);
+    }
+
+    lines.push(
       t("pinned.line.project", { project: projectDisplayName }),
       t("pinned.line.model", { model: modelName }),
       t("pinned.line.context", {
@@ -594,7 +608,7 @@ class PinnedMessageManager {
             ? `${formatCost(state.assistantCost)} / ${formatCost(state.costLimit)}`
             : formatCost(state.assistantCost),
       }),
-    ];
+    );
 
     if (state.changedFiles.length > 0) {
       const maxFiles = 10;

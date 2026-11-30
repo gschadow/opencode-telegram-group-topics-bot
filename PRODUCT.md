@@ -70,8 +70,16 @@ No public inbound ports are required for normal usage.
 
 - Keep a pinned status message in the chat
 - Show session title, project, model, context usage, and changed files
+- Omit the session title from the panel inside forum topics, where the topic title already carries it
 - Auto-update status from SSE and tool events
 - Preserve pinned message ID across bot restarts
+
+### Jump-back pins in forum topics
+
+- Pin the owner's latest prompt in its topic as a one-tap "jump back" target
+- Pin the latest prompt written by anybody else in the same topic alongside it
+- Replace only the previous pin of the same slot (silent pin/unpin, no service messages)
+- Persist both targets per scope so a restart still unpins the correct old messages
 
 ### Security
 
@@ -146,6 +154,7 @@ Model picker behavior:
 - [x] Interactive question and permission flows (buttons + custom text answers)
 - [x] Single-active interaction routing with contextual blocking and cleanup recovery
 - [x] Pinned status updates (session, project, model, context usage, changed files)
+- [x] Jump-back pins: owner's last prompt and last prompt from anyone else, per topic
 - [x] Session cost tracking in scoped pinned messages
 - [x] Model and agent selection from Telegram (favorites first, recent next, no duplicates)
 - [x] Context/variant controls from Telegram keyboard

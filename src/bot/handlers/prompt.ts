@@ -14,6 +14,7 @@ import { createMainKeyboard } from "../utils/keyboard.js";
 import { getGroupDefaultModelForScope } from "../utils/group-default-model.js";
 import { keyboardManager } from "../../keyboard/manager.js";
 import { pinnedMessageManager } from "../../pinned/manager.js";
+import { jumpPinManager } from "../../pinned/jump-pins.js";
 import { summaryAggregator } from "../../summary/aggregator.js";
 import { interactionManager } from "../../interaction/manager.js";
 import { clearAllInteractionState } from "../../interaction/cleanup.js";
@@ -332,6 +333,20 @@ export async function processUserPrompt(
 
   botInstance = bot;
   chatIdInstance = ctx.chat!.id;
+
+  // Record the prompt as the "jump back" pin of its slot (owner vs others).
+  // Runs before the gate and before session creation so the pin exists even if
+  // the prompt is later held or blocked.
+  if (usePinned) {
+    jumpPinManager.recordPrompt({
+      api: bot.api,
+      chatId: ctx.chat!.id,
+      scopeKey,
+      messageId: ctx.message?.message_id,
+      from: ctx.from,
+      messageText: ctx.message?.text,
+    });
+  }
 
   // Initialize pinned message manager if not already
   if (usePinned && !pinnedMessageManager.isInitialized(scopeKey)) {

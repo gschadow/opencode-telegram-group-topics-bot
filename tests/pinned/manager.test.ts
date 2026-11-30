@@ -264,11 +264,11 @@ describe("pinned manager scoped state", () => {
 
   it("re-syncs an existing session's title into the pinned message", async () => {
     const api = createApi();
-    setCurrentProject({ id: "p1", worktree: "/repo/a" }, "chat:-1:10");
-    setCurrentModel({ providerID: "openai", modelID: "gpt-5", variant: "default" }, "chat:-1:10");
+    setCurrentProject({ id: "p1", worktree: "/repo/a" }, "chat:-1");
+    setCurrentModel({ providerID: "openai", modelID: "gpt-5", variant: "default" }, "chat:-1");
 
-    pinnedMessageManager.initialize(api as never, -1, "chat:-1:10", 10);
-    await pinnedMessageManager.onSessionChange("s1", "", "chat:-1:10");
+    pinnedMessageManager.initialize(api as never, -1, "chat:-1", null);
+    await pinnedMessageManager.onSessionChange("s1", "", "chat:-1");
     api.editMessageText.mockClear();
 
     opencodeMocks.get.mockResolvedValue({
@@ -276,9 +276,9 @@ describe("pinned manager scoped state", () => {
       error: null,
     });
 
-    await pinnedMessageManager.onExistingSession("s1", "", "/repo/a", "chat:-1:10");
+    await pinnedMessageManager.onExistingSession("s1", "", "/repo/a", "chat:-1");
 
-    expect(pinnedMessageManager.getState("chat:-1:10")).toEqual(
+    expect(pinnedMessageManager.getState("chat:-1")).toEqual(
       expect.objectContaining({ sessionId: "s1", sessionTitle: "Generated title" }),
     );
     expect(api.editMessageText).toHaveBeenCalledWith(
@@ -314,5 +314,30 @@ describe("pinned manager scoped state", () => {
     expect(pinnedMessageManager.getState("chat:-1:10")).toEqual(
       expect.objectContaining({ projectBranch: "feature/sync-test" }),
     );
+  });
+
+  it("omits the session title from the panel in a forum topic", async () => {
+    const api = createApi();
+    setCurrentProject({ id: "p1", worktree: "/repo/a" }, "chat:-1:10");
+    setCurrentModel({ providerID: "openai", modelID: "gpt-5", variant: "default" }, "chat:-1:10");
+
+    pinnedMessageManager.initialize(api as never, -1, "chat:-1:10", 10);
+    await pinnedMessageManager.onSessionChange("s1", "Topic carries this title", "chat:-1:10");
+
+    const panelText = api.sendMessage.mock.calls[0]?.[1] as string;
+    expect(panelText).not.toContain("Topic carries this title");
+    expect(panelText.startsWith("Project:")).toBe(true);
+  });
+
+  it("keeps the session title in the panel where there is no topic title", async () => {
+    const api = createApi();
+    setCurrentProject({ id: "p1", worktree: "/repo/a" }, "chat:-1");
+    setCurrentModel({ providerID: "openai", modelID: "gpt-5", variant: "default" }, "chat:-1");
+
+    pinnedMessageManager.initialize(api as never, -1, "chat:-1", null);
+    await pinnedMessageManager.onSessionChange("s1", "General lane title", "chat:-1");
+
+    const panelText = api.sendMessage.mock.calls[0]?.[1] as string;
+    expect(panelText.startsWith("General lane title")).toBe(true);
   });
 });
