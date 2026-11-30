@@ -152,6 +152,26 @@ export const en = {
   "status.dm.hint": "Use group topic threads to run OpenCode sessions.",
   "group.general.prompts_disabled":
     "⚠️ Prompts are disabled in General topic. Use /new to create a dedicated session topic.",
+  "gate.header":
+    "⚠️ <b>Hold on — this subject already has a session.</b>\n\nI have not opened a new session yet. These look like the same work:",
+  "gate.item": "{index}. <b>{title}</b> — {meta}",
+  "gate.item_meta": "{when}, {coverage}% of your keywords",
+  "gate.snippet": "> {snippet}",
+  "gate.footer":
+    "The older session already has the context, decisions and files. <b>Compare first</b> reads it and tells you what is already done and what is new — or continue here, nothing is lost.",
+  "gate.today": "today",
+  "gate.yesterday": "yesterday",
+  "gate.days_ago": "{days} days ago",
+  "gate.button.compare": "🔍 Compare first",
+  "gate.button.continue": "▶️ Do it here",
+  "gate.button.send": "📤 Send to #1",
+  "gate.button.open": "↗ {index}. {title}",
+  "gate.sent": "📤 Sent to <b>{title}</b>. It will answer there: {link}",
+  "gate.sent_no_link": "📤 Sent to <b>{title}</b>.",
+  "gate.send_error": "🔴 Could not deliver to {title}: {details}",
+  "gate.expired": "⌛ That prompt expired. Send it again.",
+  "gate.no_target": "⚠️ No overlapping session to forward to.",
+  "gate.callback_done": "OK",
   "topic.unbound": "⚠️ This topic is not linked to any session. Go to General topic and run /new.",
   "topic.worktree_missing":
     "⚠️ This topic is linked to a worktree that is no longer available. Switch to Session Control, choose an available worktree, and create a new topic.",

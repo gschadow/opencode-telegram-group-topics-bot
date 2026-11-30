@@ -595,6 +595,26 @@ export const de: I18nDictionary = {
   "status.dm.hint": "Nutze Gruppen-Topic-Threads, um OpenCode-Sitzungen auszuführen.",
   "group.general.prompts_disabled":
     "⚠️ Prompts sind im General-Thema deaktiviert. Verwende /new, um ein eigenes Sitzungs-Thema zu erstellen.",
+  "gate.header":
+    "⚠️ <b>Halt — dieses Thema hat bereits eine Sitzung.</b>\n\nIch habe noch keine neue Sitzung geöffnet. Das sieht nach derselben Arbeit aus:",
+  "gate.item": "{index}. <b>{title}</b> — {meta}",
+  "gate.item_meta": "{when}, {coverage}% deiner Stichwörter",
+  "gate.snippet": "> {snippet}",
+  "gate.footer":
+    "Die ältere Sitzung hat bereits Kontext, Entscheidungen und Dateien. <b>Zuerst vergleichen</b> liest sie und sagt dir, was schon erledigt ist und was neu ist — oder mach hier weiter, es geht nichts verloren.",
+  "gate.today": "heute",
+  "gate.yesterday": "gestern",
+  "gate.days_ago": "vor {days} Tagen",
+  "gate.button.compare": "🔍 Zuerst vergleichen",
+  "gate.button.continue": "▶️ Hier machen",
+  "gate.button.send": "📤 An #1 senden",
+  "gate.button.open": "↗ {index}. {title}",
+  "gate.sent": "📤 An <b>{title}</b> gesendet. Die Antwort kommt dort: {link}",
+  "gate.sent_no_link": "📤 An <b>{title}</b> gesendet.",
+  "gate.send_error": "🔴 Zustellung an {title} fehlgeschlagen: {details}",
+  "gate.expired": "⌛ Diese Anfrage ist abgelaufen. Sende sie erneut.",
+  "gate.no_target": "⚠️ Keine überlappende Sitzung zum Weiterleiten.",
+  "gate.callback_done": "OK",
   "topic.unbound":
     "⚠️ Dieses Thema ist keiner Sitzung zugeordnet. Gehe zum General-Thema und führe /new aus.",
   "cmd.description.skills": "Skills catalog",

@@ -528,6 +528,26 @@ export const zh: I18nDictionary = {
   "status.dm.hint": "请使用群组话题线程运行 OpenCode 会话。",
   "group.general.prompts_disabled":
     "⚠️ General 话题中已禁用任务输入。请使用 /new 创建专用会话话题。",
+  "gate.header":
+    "⚠️ <b>请稍等——这个主题已经有会话了。</b>\n\n我还没有新建会话。以下会话看起来是同一件事：",
+  "gate.item": "{index}. <b>{title}</b> — {meta}",
+  "gate.item_meta": "{when}，匹配 {coverage}% 的关键词",
+  "gate.snippet": "> {snippet}",
+  "gate.footer":
+    "旧会话已有上下文、决定和文件。<b>先比较</b>会读取它并告诉你哪些已完成、哪些是新的——或者继续在这里做，不会有损失。",
+  "gate.today": "今天",
+  "gate.yesterday": "昨天",
+  "gate.days_ago": "{days} 天前",
+  "gate.button.compare": "🔍 先比较",
+  "gate.button.continue": "▶️ 就在这里做",
+  "gate.button.send": "📤 发送到 #1",
+  "gate.button.open": "↗ {index}. {title}",
+  "gate.sent": "📤 已发送到 <b>{title}</b>。回答会在那里：{link}",
+  "gate.sent_no_link": "📤 已发送到 <b>{title}</b>。",
+  "gate.send_error": "🔴 无法发送到 {title}：{details}",
+  "gate.expired": "⌛ 该请求已过期，请重新发送。",
+  "gate.no_target": "⚠️ 没有可转发的重叠会话。",
+  "gate.callback_done": "OK",
   "topic.unbound": "⚠️ 此话题尚未绑定会话。请前往 General 话题并执行 /new。",
   "cmd.description.skills": "Skills catalog",
   "topic.worktree_missing":

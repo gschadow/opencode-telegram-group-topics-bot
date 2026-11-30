@@ -582,6 +582,26 @@ export const ru: I18nDictionary = {
   "status.dm.hint": "Используйте топики в группе для запуска сессий OpenCode.",
   "group.general.prompts_disabled":
     "⚠️ Промпты отключены в теме General. Используйте /new, чтобы создать отдельную тему сессии.",
+  "gate.header":
+    "⚠️ <b>Стоп — по этой теме уже есть сессия.</b>\n\nЯ ещё не открыл новую сессию. Похоже, это та же работа:",
+  "gate.item": "{index}. <b>{title}</b> — {meta}",
+  "gate.item_meta": "{when}, {coverage}% ваших ключевых слов",
+  "gate.snippet": "> {snippet}",
+  "gate.footer":
+    "В старой сессии уже есть контекст, решения и файлы. <b>Сначала сравнить</b> прочитает её и скажет, что уже сделано, а что ново — или продолжайте здесь, ничего не потеряется.",
+  "gate.today": "сегодня",
+  "gate.yesterday": "вчера",
+  "gate.days_ago": "{days} дн. назад",
+  "gate.button.compare": "🔍 Сначала сравнить",
+  "gate.button.continue": "▶️ Продолжить здесь",
+  "gate.button.send": "📤 Отправить в #1",
+  "gate.button.open": "↗ {index}. {title}",
+  "gate.sent": "📤 Отправлено в <b>{title}</b>. Ответ будет там: {link}",
+  "gate.sent_no_link": "📤 Отправлено в <b>{title}</b>.",
+  "gate.send_error": "🔴 Не удалось доставить в {title}: {details}",
+  "gate.expired": "⌛ Запрос устарел. Отправьте его снова.",
+  "gate.no_target": "⚠️ Нет пересекающейся сессии для пересылки.",
+  "gate.callback_done": "OK",
   "topic.unbound":
     "⚠️ Эта тема не связана ни с одной сессией. Перейдите в тему General и выполните /new.",
   "cmd.description.skills": "Skills catalog",

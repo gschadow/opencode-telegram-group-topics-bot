@@ -30,6 +30,14 @@ import {
 import { BOT_I18N_KEY, CHAT_TYPE } from "../constants.js";
 import { INTERACTION_CLEAR_REASON } from "../../interaction/constants.js";
 import { getTopicBindingByScopeKey } from "../../topic/manager.js";
+import {
+  GATE_MIN_TEXT_LENGTH,
+  buildGateKeyboard,
+  dropSelfHits,
+  findSimilarSessions,
+  formatGateMessage,
+  stashGatePrompt,
+} from "../../session/gate.js";
 import { getScheduledTaskTopicByChatAndThread } from "../../scheduled-task/store.js";
 import { assistantRunState } from "../assistant-run-state.js";
 import { buildSenderOriginHeader } from "../utils/sender-origin.js";
@@ -48,6 +56,8 @@ export type PromptResponseMode = "text_only" | "text_and_tts";
 
 type ProcessPromptOptions = {
   responseMode?: PromptResponseMode;
+  /** The user already answered the redundant-session gate for this prompt. */
+  skipGate?: boolean;
 };
 
 type PromptErrorLogContext = {
@@ -319,6 +329,43 @@ export async function processUserPrompt(
     resetMismatchedSessionContextForScope(scopeKey);
     await ctx.reply(t("bot.session_reset_project_mismatch"));
     return false;
+  }
+
+  // Redundant-session gate: a brand-new session whose request already has a
+  // home somewhere else. Hold the prompt before the session exists, so the
+  // user can compare, continue here, or forward it — no session is created and
+  // nothing has to be deleted afterwards.
+  if (!currentSession && !options.skipGate && text.trim().length >= GATE_MIN_TEXT_LENGTH) {
+    const candidates = await findSimilarSessions(text, {
+      directory: currentProject.worktree,
+    });
+    const ownBinding = getTopicBindingByScopeKey(scopeKey);
+    const hits = dropSelfHits(candidates, ownBinding ? [ownBinding.sessionId] : []);
+
+    if (hits.length > 0) {
+      const pending = stashGatePrompt({
+        scopeKey,
+        chatId: ctx.chat!.id,
+        threadId: scope?.threadId ?? null,
+        text,
+        fileParts,
+        responseMode,
+        hits,
+      });
+
+      await ctx.reply(formatGateMessage(hits), {
+        parse_mode: "HTML",
+        reply_markup: buildGateKeyboard(hits, pending.token),
+        ...getThreadSendOptions(scope?.threadId ?? null),
+      });
+
+      logger.info(
+        `[SessionGate] Held prompt in ${scopeKey}: ${hits
+          .map((hit) => `${hit.id}(${Math.round(hit.coverage * 100)}%)`)
+          .join(", ")}`,
+      );
+      return false;
+    }
   }
 
   if (!currentSession) {

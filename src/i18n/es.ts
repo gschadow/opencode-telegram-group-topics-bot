@@ -594,6 +594,26 @@ export const es: I18nDictionary = {
   "status.dm.hint": "Usa hilos de tema en grupo para ejecutar sesiones de OpenCode.",
   "group.general.prompts_disabled":
     "⚠️ Los prompts están deshabilitados en el tema General. Usa /new para crear un tema de sesión dedicado.",
+  "gate.header":
+    "⚠️ <b>Alto — este asunto ya tiene una sesión.</b>\n\nTodavía no he abierto una sesión nueva. Esto parece el mismo trabajo:",
+  "gate.item": "{index}. <b>{title}</b> — {meta}",
+  "gate.item_meta": "{when}, {coverage}% de tus palabras clave",
+  "gate.snippet": "> {snippet}",
+  "gate.footer":
+    "La sesión anterior ya tiene el contexto, las decisiones y los archivos. <b>Comparar primero</b> la lee y te dice qué está hecho y qué es nuevo — o sigue aquí, no se pierde nada.",
+  "gate.today": "hoy",
+  "gate.yesterday": "ayer",
+  "gate.days_ago": "hace {days} días",
+  "gate.button.compare": "🔍 Comparar primero",
+  "gate.button.continue": "▶️ Hacerlo aquí",
+  "gate.button.send": "📤 Enviar a #1",
+  "gate.button.open": "↗ {index}. {title}",
+  "gate.sent": "📤 Enviado a <b>{title}</b>. Responderá allí: {link}",
+  "gate.sent_no_link": "📤 Enviado a <b>{title}</b>.",
+  "gate.send_error": "🔴 No se pudo entregar a {title}: {details}",
+  "gate.expired": "⌛ Ese mensaje caducó. Envíalo de nuevo.",
+  "gate.no_target": "⚠️ No hay una sesión solapada a la que reenviar.",
+  "gate.callback_done": "OK",
   "topic.unbound":
     "⚠️ Este tema no está vinculado a ninguna sesión. Ve al tema General y ejecuta /new.",
   "cmd.description.skills": "Skills catalog",
