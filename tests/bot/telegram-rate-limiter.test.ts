@@ -334,4 +334,105 @@ describe("bot/telegram-rate-limiter", () => {
 
     vi.useRealTimers();
   });
+
+  it("holds stream edits during a flood-control penalty so replies go first", async () => {
+    vi.useFakeTimers();
+
+    const limiter = new TelegramRateLimiter();
+    const order: string[] = [];
+    let attempts = 0;
+
+    const failing = limiter.enqueue(
+      "sendMessage",
+      { chat_id: -1001, message_thread_id: 10 },
+      async () => {
+        attempts += 1;
+        order.push(`first-${attempts}`);
+        if (attempts === 1) {
+          throw { error_code: 429, description: "Too Many Requests: retry after 3" };
+        }
+        return "ok";
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(50);
+    expect(order).toEqual(["first-1"]);
+
+    const edit = limiter.enqueue(
+      "editMessageText",
+      { chat_id: -1001, message_id: 42 },
+      async () => {
+        order.push("edit");
+        return "ok";
+      },
+    );
+    const reply = limiter.enqueue(
+      "sendMessage",
+      { chat_id: -1001, message_thread_id: 11 },
+      async () => {
+        order.push("reply");
+        return "ok";
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(1_200);
+    expect(order).toContain("reply");
+    expect(order).not.toContain("edit");
+
+    await vi.advanceTimersByTimeAsync(3_000);
+    await Promise.all([failing, edit, reply]);
+    expect(order.indexOf("edit")).toBeGreaterThan(order.indexOf("reply"));
+
+    vi.useRealTimers();
+  });
+
+  it("throttles and coalesces typing indicators per chat", async () => {
+    vi.useFakeTimers();
+
+    const limiter = new TelegramRateLimiter();
+    let chatActions = 0;
+
+    const first = limiter.enqueue(
+      "sendChatAction",
+      { chat_id: -1001, message_thread_id: 77, action: "typing" },
+      async () => {
+        chatActions += 1;
+        return "ok";
+      },
+    );
+    // Identical action while one is already running: dropped, not sent twice.
+    const duplicate = limiter.enqueue(
+      "sendChatAction",
+      { chat_id: -1001, message_thread_id: 77, action: "typing" },
+      async () => {
+        chatActions += 1;
+        return "ok";
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(duplicate).resolves.toBeUndefined();
+    await expect(first).resolves.toBe("ok");
+    expect(chatActions).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    const second = limiter.enqueue(
+      "sendChatAction",
+      { chat_id: -1001, message_thread_id: 77, action: "typing" },
+      async () => {
+        chatActions += 1;
+        return "ok";
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(chatActions).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(2_500);
+    await expect(second).resolves.toBe("ok");
+    expect(chatActions).toBe(2);
+
+    vi.useRealTimers();
+  });
 });

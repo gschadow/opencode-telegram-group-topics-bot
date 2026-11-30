@@ -1,14 +1,27 @@
 import { logger } from "../utils/logger.js";
 import { createScopeKeyFromParams } from "./scope.js";
+import { getTelegramRetryAfterMs } from "./utils/send-with-markdown-fallback.js";
 
 const GLOBAL_MIN_INTERVAL_MS = 40;
 const PER_CHAT_SEND_INTERVAL_MS = 1100;
 const PER_CHAT_EDIT_INTERVAL_MS = 250;
+const PER_CHAT_CHAT_ACTION_INTERVAL_MS = 5000;
 const GROUP_WINDOW_MS = 60_000;
 const GROUP_LIMIT_PER_WINDOW = 20;
 
+/**
+ * Which traffic gets the chat's flood-control budget when it is scarce.
+ * 0 = a reply someone is waiting for (command reply, answer, error message).
+ * -1 = a streaming edit: useful, but the next one supersedes it.
+ * -2 = a typing indicator: pure decoration.
+ */
+const PRIORITY_INTERACTIVE = 0;
+const PRIORITY_STREAM_EDIT = -1;
+const PRIORITY_CHAT_ACTION = -2;
+
 const RATE_LIMITED_METHODS = new Set<string>([
   "sendMessage",
+  "sendChatAction",
   "editMessageText",
   "sendDocument",
   "sendPhoto",
@@ -25,22 +38,57 @@ interface QueueJob {
   scopeKey: string | null;
   chatId: number | null;
   isGroupLike: boolean;
+  priority: number;
+  dedupeKey: string | null;
   notBefore: number;
   run: () => Promise<unknown>;
   resolves: Array<(value: unknown) => void>;
   rejects: Array<(error: unknown) => void>;
 }
 
+function chatActionKey(payload: unknown): string | null {
+  const chatId = parseChatId(payload);
+  if (chatId === null) {
+    return null;
+  }
+
+  return `${chatId}:${parseThreadId(payload) ?? 1}`;
+}
+
+function priorityFor(method: string): number {
+  if (method === "sendChatAction") {
+    return PRIORITY_CHAT_ACTION;
+  }
+
+  if (method === "editMessageText") {
+    return PRIORITY_STREAM_EDIT;
+  }
+
+  return PRIORITY_INTERACTIVE;
+}
+
 function isEditMessageJob(job: QueueJob): boolean {
   return job.method === "editMessageText";
 }
 
+function isChatActionJob(job: QueueJob): boolean {
+  return job.method === "sendChatAction";
+}
+
 function getPerChatIntervalMs(job: QueueJob): number {
-  return isEditMessageJob(job) ? PER_CHAT_EDIT_INTERVAL_MS : PER_CHAT_SEND_INTERVAL_MS;
+  if (isEditMessageJob(job)) {
+    return PER_CHAT_EDIT_INTERVAL_MS;
+  }
+
+  if (isChatActionJob(job)) {
+    return PER_CHAT_CHAT_ACTION_INTERVAL_MS;
+  }
+
+  return PER_CHAT_SEND_INTERVAL_MS;
 }
 
 function countsTowardsGroupWindow(job: QueueJob): boolean {
-  return !isEditMessageJob(job);
+  return !isEditMessageJob(job) && !isChatActionJob(job);
 }
 
 function parseMessageId(payload: unknown): number | null {
@@ -111,39 +159,6 @@ function isGroupLikeChat(chatId: number | null): boolean {
   return chatId !== null && chatId < 0;
 }
 
-function getRetryAfterMs(error: unknown): number | null {
-  if (!error || typeof error !== "object") {
-    return null;
-  }
-
-  const params = Reflect.get(error, "parameters");
-  if (params && typeof params === "object") {
-    const retryAfter = Reflect.get(params, "retry_after");
-    if (typeof retryAfter === "number" && retryAfter > 0) {
-      return retryAfter * 1000;
-    }
-  }
-
-  // Telegram does not always send `parameters.retry_after` with a 429: for
-  // group flood control it can answer with only the description
-  // "Too Many Requests: retry after 27". Without this fallback the job is
-  // rejected instead of retried, and the user-visible message is lost
-  // (observed 2026-11-30 for /rename in the SPL Services group).
-  const description = Reflect.get(error, "description");
-  if (typeof description === "string") {
-    const match = /retry after (\d+)/i.exec(description);
-    if (match) {
-      return Number(match[1]) * 1000;
-    }
-  }
-
-  if (Reflect.get(error, "error_code") === 429) {
-    return 5_000;
-  }
-
-  return null;
-}
-
 function sleep(ms: number): Promise<void> {
   if (ms <= 0) {
     return Promise.resolve();
@@ -158,6 +173,9 @@ export class TelegramRateLimiter {
   private lastGlobalSentAt = 0;
   private readonly lastSentAtByChat = new Map<number, number>();
   private readonly groupWindowByChat = new Map<number, number[]>();
+  private readonly penaltyUntilByChat = new Map<number, number>();
+  private readonly inFlightChatActions = new Set<string>();
+  private readonly maxSleepMs = 250;
   private activeScopeKey: string | null = null;
 
   private findCoalescibleEditIndex(payload: unknown): number {
@@ -190,7 +208,7 @@ export class TelegramRateLimiter {
       try {
         return await run();
       } catch (error) {
-        const retryAfterMs = getRetryAfterMs(error);
+        const retryAfterMs = getTelegramRetryAfterMs(error);
         if (!retryAfterMs) {
           throw error;
         }
@@ -221,12 +239,28 @@ export class TelegramRateLimiter {
       }
 
       const chatId = parseChatId(payload);
+      const dedupeKey = method === "sendChatAction" ? chatActionKey(payload) : null;
+
+      // A typing indicator for a chat that already has one queued or in flight
+      // adds nothing: Telegram only shows it for a few seconds anyway.
+      if (dedupeKey !== null) {
+        const duplicate =
+          this.inFlightChatActions.has(dedupeKey) ||
+          this.queue.some((queued) => queued.dedupeKey === dedupeKey);
+        if (duplicate) {
+          resolve(undefined);
+          return;
+        }
+      }
+
       const job: QueueJob = {
         method,
         payload,
         scopeKey: scopeKeyFromPayload(payload),
         chatId,
         isGroupLike: isGroupLikeChat(chatId),
+        priority: priorityFor(method),
+        dedupeKey,
         notBefore: 0,
         run: run as () => Promise<unknown>,
         resolves: [resolve],
@@ -276,11 +310,17 @@ export class TelegramRateLimiter {
       const waitMs = this.getWaitMs(job, now);
 
       if (waitMs <= 0) {
-        if (
-          this.activeScopeKey &&
-          prioritizedReadyIndex < 0 &&
-          job.scopeKey === this.activeScopeKey
-        ) {
+        // Highest priority wins; the scope the user is currently writing in
+        // breaks ties, then the queue order.
+        const isActiveScope = Boolean(this.activeScopeKey && job.scopeKey === this.activeScopeKey);
+        const better =
+          prioritizedReadyIndex < 0 ||
+          job.priority > this.queue[prioritizedReadyIndex].priority ||
+          (job.priority === this.queue[prioritizedReadyIndex].priority &&
+            isActiveScope &&
+            this.queue[prioritizedReadyIndex].scopeKey !== this.activeScopeKey);
+
+        if (better) {
           prioritizedReadyIndex = index;
         }
 
@@ -337,6 +377,16 @@ export class TelegramRateLimiter {
       }
     }
 
+    // After a 429 the chat is under flood control. Waiting anything less just
+    // buys another rejection, so hold bulk traffic (stream edits, typing
+    // indicators) until the penalty expires and leave the budget to replies.
+    if (job.priority < PRIORITY_INTERACTIVE && job.chatId !== null) {
+      const penaltyUntil = this.penaltyUntilByChat.get(job.chatId) ?? 0;
+      if (penaltyUntil > now) {
+        waits.push(penaltyUntil - now);
+      }
+    }
+
     return Math.max(0, ...waits);
   }
 
@@ -356,6 +406,10 @@ export class TelegramRateLimiter {
   }
 
   private async executeJob(job: QueueJob): Promise<"done" | "retry"> {
+    if (job.dedupeKey !== null) {
+      this.inFlightChatActions.add(job.dedupeKey);
+    }
+
     try {
       const result = await job.run();
       this.markSent(job);
@@ -364,7 +418,7 @@ export class TelegramRateLimiter {
       }
       return "done";
     } catch (error) {
-      const retryAfterMs = getRetryAfterMs(error);
+      const retryAfterMs = getTelegramRetryAfterMs(error);
       if (!retryAfterMs) {
         for (const reject of job.rejects) {
           reject(error);
@@ -374,8 +428,15 @@ export class TelegramRateLimiter {
 
       const delayMs = retryAfterMs + 100;
       job.notBefore = Date.now() + delayMs;
+      if (job.chatId !== null) {
+        this.penaltyUntilByChat.set(job.chatId, Date.now() + delayMs);
+      }
       logger.info(`[RateLimiter] Telegram rate limit for ${job.method}; retry in ${delayMs}ms`);
       return "retry";
+    } finally {
+      if (job.dedupeKey !== null) {
+        this.inFlightChatActions.delete(job.dedupeKey);
+      }
     }
   }
 
@@ -400,7 +461,10 @@ export class TelegramRateLimiter {
         const now = Date.now();
         const selection = this.findNextIndex(now);
         if (selection.waitMs > 0) {
-          await sleep(selection.waitMs);
+          // Never sleep for the whole wait: a reply enqueued while a bulk job
+          // is parked behind the group window would otherwise sit unexamined
+          // until that window ends (up to 60 s).
+          await sleep(Math.min(selection.waitMs, this.maxSleepMs));
           continue;
         }
 

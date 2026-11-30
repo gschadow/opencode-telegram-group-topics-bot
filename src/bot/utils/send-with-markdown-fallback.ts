@@ -202,16 +202,31 @@ export function getTelegramRetryAfterMs(error: unknown): number | null {
   }
 
   const params = Reflect.get(error, "parameters");
-  if (!params || typeof params !== "object") {
-    return null;
+  if (params && typeof params === "object") {
+    const retryAfter = Reflect.get(params, "retry_after");
+    if (typeof retryAfter === "number" && retryAfter > 0) {
+      return retryAfter * 1000;
+    }
   }
 
-  const retryAfter = Reflect.get(params, "retry_after");
-  if (typeof retryAfter !== "number" || retryAfter <= 0) {
-    return null;
+  // Telegram does not always attach `parameters.retry_after` to a 429: group
+  // flood control may answer with only the description
+  // "Too Many Requests: retry after 27". Treating that as a hard error threw
+  // the call away (observed 2026-11-30: /rename, voice status, and stream
+  // delivery all lost their replies to the same 429 burst).
+  const description = Reflect.get(error, "description");
+  if (typeof description === "string") {
+    const match = /retry after (\d+)/i.exec(description);
+    if (match) {
+      return Number(match[1]) * 1000;
+    }
   }
 
-  return retryAfter * 1000;
+  if (Reflect.get(error, "error_code") === 429) {
+    return 5_000;
+  }
+
+  return null;
 }
 
 /**
