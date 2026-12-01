@@ -18,6 +18,7 @@ function hit(overrides: Partial<GateHit> = {}): GateHit {
     directory: "/repo",
     updated: Date.now() - 2 * 86_400_000,
     coverage: 0.82,
+    titleCoverage: 0.9,
     score: 6.4,
     matchedTerms: ["fan", "llama"],
     snippet: "… the llama server was spinning the fan …",
@@ -76,7 +77,7 @@ describe("session/gate", () => {
 
   it("renders the match percentage and escapes session titles", () => {
     const text = formatGateMessage([hit({ title: "Fix <b>markup</b> & stuff" })]);
-    expect(text).toContain("82%");
+    expect(text).toContain("90%");
     expect(text).toContain("Fix &lt;b&gt;markup&lt;/b&gt; &amp; stuff");
     expect(text).not.toContain("<b>markup</b>");
   });

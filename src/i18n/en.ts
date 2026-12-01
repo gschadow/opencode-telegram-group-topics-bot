@@ -155,7 +155,7 @@ export const en = {
   "gate.header":
     "⚠️ <b>Hold on — this subject already has a session.</b>\n\nI have not opened a new session yet. These look like the same work:",
   "gate.item": "{index}. <b>{title}</b> — {meta}",
-  "gate.item_meta": "{when}, {coverage}% of your keywords",
+  "gate.item_meta": "{when} · {title}% of its title matches",
   "gate.snippet": "> {snippet}",
   "gate.footer":
     "The older session already has the context, decisions and files. <b>Compare first</b> reads it and tells you what is already done and what is new — or continue here, nothing is lost.",

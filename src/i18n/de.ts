@@ -598,7 +598,7 @@ export const de: I18nDictionary = {
   "gate.header":
     "⚠️ <b>Halt — dieses Thema hat bereits eine Sitzung.</b>\n\nIch habe noch keine neue Sitzung geöffnet. Das sieht nach derselben Arbeit aus:",
   "gate.item": "{index}. <b>{title}</b> — {meta}",
-  "gate.item_meta": "{when}, {coverage}% deiner Stichwörter",
+  "gate.item_meta": "{when} · {title}% Titel-Übereinstimmung",
   "gate.snippet": "> {snippet}",
   "gate.footer":
     "Die ältere Sitzung hat bereits Kontext, Entscheidungen und Dateien. <b>Zuerst vergleichen</b> liest sie und sagt dir, was schon erledigt ist und was neu ist — oder mach hier weiter, es geht nichts verloren.",

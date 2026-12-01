@@ -44,6 +44,8 @@ export interface GateHit {
   directory: string;
   updated: number;
   coverage: number;
+  /** Share of the older session's title the new message mentions. */
+  titleCoverage: number;
   score: number;
   matchedTerms: string[];
   snippet?: string;
@@ -186,7 +188,8 @@ export function formatGateMessage(hits: GateHit[]): string {
   hits.forEach((hit, index) => {
     const meta = t("gate.item_meta", {
       when: relativeDay(hit.updated),
-      coverage: Math.round(hit.coverage * 100),
+      title: Math.round(hit.titleCoverage * 100),
+      scope: Math.round(hit.coverage * 100),
     });
     lines.push(
       t("gate.item", {
@@ -232,8 +235,8 @@ export function buildComparePreamble(hits: GateHit[]): string {
       const link = topicLinkForSession(hit.id);
       const when = relativeDay(hit.updated);
       return `${index + 1}. ${hit.id} "${hit.title || "(untitled)"}" — ${when}, ${Math.round(
-        hit.coverage * 100,
-      )}% keyword match${link ? ` — ${link}` : ""}`;
+        hit.titleCoverage * 100,
+      )}% of its title in your message${link ? ` — ${link}` : ""}`;
     })
     .join("\n");
 
@@ -309,6 +312,7 @@ export async function findSimilarSessions(
         directory?: string;
         updated?: number;
         coverage?: number;
+        titleCoverage?: number;
         score?: number;
         matchedTerms?: string[];
         matches?: Array<{ snippet?: string }>;
@@ -321,6 +325,7 @@ export async function findSimilarSessions(
       directory: hit.directory ?? "",
       updated: hit.updated ?? 0,
       coverage: hit.coverage ?? 0,
+      titleCoverage: hit.titleCoverage ?? 0,
       score: hit.score ?? 0,
       matchedTerms: hit.matchedTerms ?? [],
       snippet: hit.matches?.[0]?.snippet

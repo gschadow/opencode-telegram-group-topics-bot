@@ -531,7 +531,7 @@ export const zh: I18nDictionary = {
   "gate.header":
     "⚠️ <b>请稍等——这个主题已经有会话了。</b>\n\n我还没有新建会话。以下会话看起来是同一件事：",
   "gate.item": "{index}. <b>{title}</b> — {meta}",
-  "gate.item_meta": "{when}，匹配 {coverage}% 的关键词",
+  "gate.item_meta": "{when} · 标题匹配 {title}%",
   "gate.snippet": "> {snippet}",
   "gate.footer":
     "旧会话已有上下文、决定和文件。<b>先比较</b>会读取它并告诉你哪些已完成、哪些是新的——或者继续在这里做，不会有损失。",
