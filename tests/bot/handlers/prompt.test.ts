@@ -336,6 +336,26 @@ describe("bot/handlers/prompt", () => {
     expect(request.parts[1]).toMatchObject({ type: "file", mime: "image/jpeg" });
   });
 
+  it("tells the agent a voice note is already transcribed instead of naming it as a pending attachment", async () => {
+    mocked.getScheduledTaskTopicByChatAndThreadMock.mockResolvedValue(null);
+
+    const ctx = createContext();
+    await processUserPrompt(
+      ctx,
+      "Check the FDA emails",
+      {
+        bot: {} as Bot<Context>,
+        ensureEventSubscription: vi.fn(),
+      },
+      [{ type: "file", mime: "audio/ogg", filename: "file_943.ogg", url: "data:audio/ogg;base64,AAAA" }],
+    );
+
+    const request = mocked.sessionPromptAsyncMock.mock.calls.at(-1)?.[0];
+    expect(request.parts[0].text).toContain("already transcribed");
+    expect(request.parts[0].text).toContain("Do not transcribe it again");
+    expect(request.parts[0].text).not.toContain("[Attachment: file_943.ogg");
+  });
+
   it("prepends the sender origin header to the prompt text", async () => {
     mocked.getScheduledTaskTopicByChatAndThreadMock.mockResolvedValue(null);
 

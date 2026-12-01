@@ -75,6 +75,31 @@ type PromptErrorLogContext = {
 
 const activePromptResponseModes = new Map<string, PromptResponseMode>();
 
+/**
+ * Describes a stored attachment in the prompt text.
+ *
+ * Audio gets special wording: a Telegram voice note is transcribed before the
+ * prompt is built, so the message text already *is* the transcript. Without
+ * saying that, every voice note made the agent wonder whether it should
+ * transcribe the recording, look for an earlier transcript, or use a media
+ * tool — a confusion that cost a turn each time.
+ */
+function describeAttachment(filePart: FilePartInput, hasText: boolean): string {
+  const name = filePart.filename ?? "file";
+
+  if ((filePart.mime ?? "").startsWith("audio/") && hasText) {
+    return (
+      "[Voice note from Telegram — already transcribed: the text above is the transcript. " +
+      "Do not transcribe it again, do not call an STT or media tool, and do not remark on it. " +
+      "The recording is stored with the session; telegram_session_media can extract it if " +
+      "someone asks to hear it again.]"
+    );
+  }
+
+  return `[Attachment: ${name} (${filePart.mime}) — stored with this session; use telegram_session_media to list or extract it later]`;
+}
+
+
 export function getPromptBotInstance(): Bot<Context> | null {
   return botInstance;
 }
@@ -96,11 +121,9 @@ function buildPromptRequest(
   // lets a later turn find a photo or recording the user refers back to; without
   // it the agent only knew about the attachment it received, never that it could
   // retrieve it again.
+  const hasText = text.trim().length > 0;
   const attachmentNote = fileParts
-    .map(
-      (filePart) =>
-        `[Attachment: ${filePart.filename ?? "file"} (${filePart.mime}) — stored with this session; use telegram_session_media to list or extract it later]`,
-    )
+    .map((filePart) => describeAttachment(filePart, hasText))
     .join("\n");
   const textWithAttachments = attachmentNote
     ? `${text.trim().length > 0 ? `${text}\n\n` : ""}${attachmentNote}`
