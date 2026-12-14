@@ -136,25 +136,76 @@ describe("bot/commands/abort", () => {
     });
 
     const replyMock = vi.fn().mockResolvedValue({ message_id: 88 });
-    const editMessageTextMock = vi.fn().mockResolvedValue(undefined);
 
     const ctx = {
       chat: { id: 777 },
       reply: replyMock,
-      api: {
-        editMessageText: editMessageTextMock,
-      },
     } as unknown as Context;
 
     await abortCommand(ctx as never);
 
-    expect(replyMock).toHaveBeenCalledWith(t("stop.in_progress"));
     expect(mocked.abortMock).toHaveBeenCalled();
-    expect(editMessageTextMock).toHaveBeenCalledWith(777, 88, t("stop.success"));
+    await vi.waitFor(() => {
+      expect(replyMock).toHaveBeenCalledWith(t("stop.success"));
+    });
 
     expect(questionManager.isActive()).toBe(false);
     expect(permissionManager.isActive()).toBe(false);
     expect(renameManager.isWaitingForName()).toBe(false);
     expect(interactionManager.getSnapshot()).toBeNull();
+  });
+
+  it("sends the abort before waiting for Telegram and is not blocked by a stalled reply", async () => {
+    mocked.currentSession = {
+      id: "session-1",
+      title: "Session",
+      directory: "D:/repo",
+    };
+    mocked.abortMock.mockResolvedValue({ data: true, error: null });
+
+    const replyMock = vi.fn().mockImplementation(() => new Promise(() => {}));
+    const ctx = {
+      chat: { id: 777 },
+      reply: replyMock,
+    } as unknown as Context;
+
+    await abortCommand(ctx as never);
+
+    expect(mocked.abortMock).toHaveBeenCalledWith(
+      { sessionID: "session-1", directory: "D:/repo" },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
+
+  it("still aborts the server when the Telegram notification is rate-limited", async () => {
+    mocked.currentSession = {
+      id: "session-1",
+      title: "Session",
+      directory: "D:/repo",
+    };
+    mocked.abortMock.mockResolvedValue({ data: true, error: null });
+    mocked.statusMock.mockResolvedValue({
+      data: { "session-1": { type: "idle" } },
+      error: null,
+    });
+
+    const replyMock = vi.fn().mockRejectedValue(
+      Object.assign(new Error("Too Many Requests: retry after 26"), {
+        error_code: 429,
+        description: "Too Many Requests: retry after 26",
+        parameters: {},
+      }),
+    );
+    const ctx = {
+      chat: { id: 777 },
+      reply: replyMock,
+    } as unknown as Context;
+
+    await abortCommand(ctx as never);
+
+    expect(mocked.abortMock).toHaveBeenCalled();
+    await vi.waitFor(() => {
+      expect(replyMock).toHaveBeenCalledWith(t("stop.success"));
+    });
   });
 });

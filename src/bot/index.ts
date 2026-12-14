@@ -1474,10 +1474,6 @@ export function createBot(): Bot<Context> {
     (sessionId) => getSessionRouteTarget(sessionId) !== null,
   );
 
-  bot.api.config.use((prev, method, payload, signal) => {
-    return telegramRateLimiter.enqueue(method, payload, () => prev(method, payload, signal));
-  });
-
   // Force full update delivery on EVERY getUpdates poll. Telegram persists the
   // last `allowed_updates` value server-side; grammY only passes it on the
   // first poll and omits it afterwards, so a restrictive list set by an
@@ -1547,6 +1543,13 @@ export function createBot(): Bot<Context> {
     }
   });
 
+  // Register the rate limiter LAST so it is the outermost transformer. Each
+  // retry then re-enters the timeout wrapper above and gets a fresh per-attempt
+  // deadline; sharing one 30 s AbortSignal across a 26 s retry wait aborted the
+  // retry before it was sent. [ses_d89985038ffewUpAvvUIPk2TwJ]
+  bot.api.config.use((prev, method, payload, signal) => {
+    return telegramRateLimiter.enqueue(method, payload, () => prev(method, payload, signal));
+  });
 
   bot.use((ctx, next) => {
     bindBotInstance(bot);
