@@ -77,6 +77,7 @@ import { clearPromptResponseMode, processUserPrompt } from "./handlers/prompt.js
 import { queueCoalescedPrompt } from "./handlers/prompt-coalescer.js";
 import { handleVoiceMessage } from "./handlers/voice.js";
 import { handleDocumentMessage } from "./handlers/document.js";
+import { handleVideoMessage } from "./handlers/video.js";
 import { downloadTelegramFile, removeDownloadedFile, toDataUri } from "./utils/file-download.js";
 import { editBotRenderedPart, editBotText } from "./utils/telegram-text.js";
 import { sendBotRenderedPart, sendBotText } from "./utils/telegram-text.js";
@@ -1997,6 +1998,23 @@ export function createBot(): Bot<Context> {
 
     const deps = { bot, ensureEventSubscription, prepareSessionForPrompt };
     await handleDocumentMessage(ctx, deps);
+  });
+
+  // Video messages (video, animation, round video note): persist to disk and
+  // hand the path to the session. Previously these updates had no handler and
+  // were silently dropped (2026-12-14, Gee's video example was lost).
+  bot.on(["message:video", "message:animation", "message:video_note"], async (ctx) => {
+    logger.debug(`[Bot] Received video message, chatId=${ctx.chat.id}`);
+    botInstance = bot;
+    rememberScopeTarget(ctx);
+
+    if (isGroupGeneralControlScope(ctx)) {
+      await replyGeneralControlPromptRestriction(ctx);
+      return;
+    }
+
+    const deps = { bot, ensureEventSubscription, prepareSessionForPrompt };
+    await handleVideoMessage(ctx, deps);
   });
 
   bot.on("message:text", async (ctx) => {
