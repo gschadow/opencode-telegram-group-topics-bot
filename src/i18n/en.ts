@@ -82,6 +82,11 @@ export const en = {
     "⚠️ Active session does not match the selected project, so it was reset. Use /sessions to pick one or /new to create a new session.",
   "bot.prompt_send_error":
     "⚠️ I could not deliver this message to OpenCode.\n\nError: {details}\n\nLikely cause: a temporary connection hiccup between the bot and OpenCode server.\nWhat to do: send the message again. If it keeps happening, run /status and check that OpenCode is reachable.",
+  "bot.prompt_send_error_retry":
+    "⚠️ I could not deliver this message to OpenCode.\n\nError: {details}\n\nI kept the message for 30 minutes. Tap Retry to send the same message again — you don't need to resend it.\nIf it keeps happening, run /status and check that OpenCode is reachable.",
+  "bot.prompt_retry_button": "🔁 Retry delivery",
+  "bot.prompt_retry_started": "Retrying delivery…",
+  "bot.prompt_retry_expired": "⌛ That retry expired. Send the message again.",
   "bot.prompt_send_error_session_not_found":
     "⚠️ I could not deliver this message because the active session is no longer available.\n\nError: {details}\n\nWhy this happened: the session may have been reset, changed, or removed.\nWhat to do: choose a session with /sessions or create a new one with /new, then resend your message.",
   "bot.session_error": "🔴 OpenCode returned an error: {message}",

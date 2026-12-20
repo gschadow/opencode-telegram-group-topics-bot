@@ -80,6 +80,11 @@ export const es: I18nDictionary = {
     "⚠️ La sesión activa no coincide con el proyecto seleccionado, así que se reinició. Usa /sessions para elegir una o /new para crear una nueva.",
   "bot.prompt_send_error":
     "⚠️ No pude entregar este mensaje a OpenCode.\n\nError: {details}\n\nCausa probable: un problema temporal de conexión entre el bot y el servidor OpenCode.\nQué hacer: envía el mensaje otra vez. Si sigue pasando, ejecuta /status y verifica que OpenCode esté accesible.",
+  "bot.prompt_send_error_retry":
+    "⚠️ No pude entregar este mensaje a OpenCode.\n\nError: {details}\n\nGuardé el mensaje durante 30 minutos. Pulsa Reintentar para enviar el mismo mensaje otra vez — no hace falta reenviarlo.\nSi sigue pasando, ejecuta /status y verifica que OpenCode esté accesible.",
+  "bot.prompt_retry_button": "🔁 Reintentar envío",
+  "bot.prompt_retry_started": "Reintentando envío…",
+  "bot.prompt_retry_expired": "⌛ Ese reintento caducó. Vuelve a enviar el mensaje.",
   "bot.prompt_send_error_session_not_found":
     "⚠️ No pude entregar este mensaje porque la sesión activa ya no está disponible.\n\nPor qué pasó: la sesión pudo haberse reiniciado, cambiado o eliminado.\nQué hacer: selecciona una sesión con /sessions o crea una nueva con /new, y vuelve a enviar el mensaje.",
   "bot.session_error": "🔴 OpenCode devolvió un error: {message}",

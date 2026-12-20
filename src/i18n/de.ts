@@ -80,6 +80,11 @@ export const de: I18nDictionary = {
     "⚠️ Die aktive Sitzung passt nicht zum ausgewählten Projekt und wurde daher zurückgesetzt. Nutze /sessions zur Auswahl oder /new, um eine neue Sitzung zu erstellen.",
   "bot.prompt_send_error":
     "⚠️ Ich konnte diese Nachricht nicht an OpenCode senden.\n\nFehler: {details}\n\nWahrscheinliche Ursache: eine vorübergehende Verbindungsstörung zwischen Bot und OpenCode-Server.\nWas du tun kannst: sende die Nachricht erneut. Wenn es weiter passiert, nutze /status und prüfe, ob OpenCode erreichbar ist.",
+  "bot.prompt_send_error_retry":
+    "⚠️ Ich konnte diese Nachricht nicht an OpenCode senden.\n\nFehler: {details}\n\nIch habe die Nachricht 30 Minuten behalten. Tippe auf Wiederholen, um dieselbe Nachricht erneut zu senden — du musst sie nicht neu senden.\nWenn es weiter passiert, nutze /status und prüfe, ob OpenCode erreichbar ist.",
+  "bot.prompt_retry_button": "🔁 Erneut senden",
+  "bot.prompt_retry_started": "Sende erneut…",
+  "bot.prompt_retry_expired": "⌛ Diese Wiederholung ist abgelaufen. Sende die Nachricht erneut.",
   "bot.prompt_send_error_session_not_found":
     "⚠️ Ich konnte diese Nachricht nicht senden, weil die aktive Sitzung nicht mehr verfügbar ist.\n\nWarum das passiert ist: die Sitzung wurde möglicherweise zurückgesetzt, gewechselt oder gelöscht.\nWas du tun kannst: wähl eine Sitzung mit /sessions oder erstelle eine neue mit /new und sende die Nachricht dann erneut.",
   "bot.session_error": "🔴 OpenCode meldete einen Fehler: {message}",

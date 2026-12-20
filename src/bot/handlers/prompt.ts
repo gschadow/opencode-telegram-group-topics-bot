@@ -1,5 +1,5 @@
 import { access } from "node:fs/promises";
-import { Bot, Context } from "grammy";
+import { Bot, Context, InlineKeyboard } from "grammy";
 import type { FilePartInput, TextPartInput } from "../../opencode/v1-types.js";
 import { opencodeClient, sessionCreateInDirectory } from "../../opencode/client.js";
 import { classifyPromptSubmitError, describePromptSubmitError } from "../../opencode/prompt-submit-error.js";
@@ -43,6 +43,8 @@ import { loadFirstSessionHistoryItems } from "../../session/history.js";
 import { getScheduledTaskTopicByChatAndThread } from "../../scheduled-task/store.js";
 import { assistantRunState } from "../assistant-run-state.js";
 import { buildSenderOriginHeader } from "../utils/sender-origin.js";
+import { stashFailedPrompt } from "../failed-prompt-store.js";
+import { PROMPT_RETRY_CALLBACK_PREFIX } from "./prompt-retry.js";
 
 /** Module-level references for async callbacks that don't have ctx. */
 let botInstance: Bot<Context> | null = null;
@@ -184,15 +186,71 @@ export function consumePromptResponseMode(sessionId: string): PromptResponseMode
   return responseMode;
 }
 
-function submitPromptRequest(
+type PromptSessionState = {
+  agent: string | null;
+  model: { providerID: string; modelID: string; variant?: string } | null;
+};
+
+function notifyPromptSubmitFailure(
   bot: Bot<Context>,
+  scopeKey: string,
   sessionId: string,
   chatId: number,
   threadId: number | null,
   responseMode: PromptResponseMode,
   promptOptions: PromptRequestOptions,
   promptErrorLogContext: PromptErrorLogContext,
-  sessionState: { agent: string | null; model: { providerID: string; modelID: string } | null },
+  sessionState: PromptSessionState,
+  error: unknown,
+): void {
+  const summary = describePromptSubmitError(error);
+  const errorType = classifyPromptSubmitError(error);
+  const errorMessageKey =
+    errorType === "session_not_found"
+      ? "bot.prompt_send_error_session_not_found"
+      : "bot.prompt_send_error";
+
+  let text = t(errorMessageKey, { details: summary });
+  let replyMarkup: InlineKeyboard | undefined;
+  if (errorType !== "session_not_found") {
+    const token = stashFailedPrompt(scopeKey, () => {
+      submitPromptRequest(
+        bot,
+        scopeKey,
+        sessionId,
+        chatId,
+        threadId,
+        responseMode,
+        promptOptions,
+        promptErrorLogContext,
+        sessionState,
+      );
+    });
+    text = t("bot.prompt_send_error_retry", { details: summary });
+    replyMarkup = new InlineKeyboard().text(
+      t("bot.prompt_retry_button"),
+      `${PROMPT_RETRY_CALLBACK_PREFIX}${token}`,
+    );
+  }
+
+  void bot.api
+    .sendMessage(chatId, text, {
+      ...getThreadSendOptions(threadId),
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+    })
+    .catch(() => {});
+}
+
+function submitPromptRequest(
+  bot: Bot<Context>,
+  scopeKey: string,
+  sessionId: string,
+  chatId: number,
+  threadId: number | null,
+  responseMode: PromptResponseMode,
+  promptOptions: PromptRequestOptions,
+  promptErrorLogContext: PromptErrorLogContext,
+  sessionState: PromptSessionState,
 ): void {
   setActivePromptResponseMode(sessionId, responseMode);
   const runState = sessionState;
@@ -217,46 +275,44 @@ function submitPromptRequest(
       }
 
       const details = formatErrorDetails(error, 6000);
-      const summary = describePromptSubmitError(error);
-      const errorType = classifyPromptSubmitError(error);
       logger.error("[Bot] OpenCode API returned an error for session.promptAsync", promptErrorLogContext);
       logger.error("[Bot] session.promptAsync error details:", details);
       logger.error("[Bot] session.promptAsync raw API error object:", error);
 
-      const errorMessageKey =
-        errorType === "session_not_found"
-          ? "bot.prompt_send_error_session_not_found"
-          : "bot.prompt_send_error";
-
       assistantRunState.clearRun(sessionId, "prompt_submit_error");
-
-      void bot.api
-        .sendMessage(chatId, t(errorMessageKey, { details: summary }), {
-          ...getThreadSendOptions(threadId),
-        })
-        .catch(() => {});
+      notifyPromptSubmitFailure(
+        bot,
+        scopeKey,
+        sessionId,
+        chatId,
+        threadId,
+        responseMode,
+        promptOptions,
+        promptErrorLogContext,
+        sessionState,
+        error,
+      );
     },
     onError: (error) => {
       const details = formatErrorDetails(error, 6000);
-      const summary = describePromptSubmitError(error);
-      const errorType = classifyPromptSubmitError(error);
       logger.error("[Bot] session.promptAsync background task failed", promptErrorLogContext);
       logger.error("[Bot] session.promptAsync background failure details:", details);
       logger.error("[Bot] session.promptAsync raw background error object:", error);
 
-      const errorMessageKey =
-        errorType === "session_not_found"
-          ? "bot.prompt_send_error_session_not_found"
-          : "bot.prompt_send_error";
-
       clearPromptResponseMode(sessionId);
       assistantRunState.clearRun(sessionId, "prompt_submit_background_error");
-
-      void bot.api
-        .sendMessage(chatId, t(errorMessageKey, { details: summary }), {
-          ...getThreadSendOptions(threadId),
-        })
-        .catch(() => {});
+      notifyPromptSubmitFailure(
+        bot,
+        scopeKey,
+        sessionId,
+        chatId,
+        threadId,
+        responseMode,
+        promptOptions,
+        promptErrorLogContext,
+        sessionState,
+        error,
+      );
     },
   });
 }
@@ -559,6 +615,7 @@ export async function processUserPrompt(
     sessionsWithMessages.add(currentSession.id);
     submitPromptRequest(
       bot,
+      scopeKey,
       currentSession.id,
       ctx.chat!.id,
       scope?.threadId ?? null,

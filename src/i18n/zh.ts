@@ -70,6 +70,11 @@ export const zh: I18nDictionary = {
     "⚠️ 活动会话与所选项目不匹配，因此已重置。使用 /sessions 选择一个会话，或 /new 创建新会话。",
   "bot.prompt_send_error":
     "⚠️ 这条消息没有成功发送到 OpenCode。\n\n错误：{details}\n\n可能原因：机器人与 OpenCode 服务器之间出现了临时连接问题。\n建议：请重发一次；如果持续出现，请运行 /status 检查 OpenCode 是否可达。",
+  "bot.prompt_send_error_retry":
+    "⚠️ 这条消息没有成功发送到 OpenCode。\n\n错误：{details}\n\n我已保留这条消息 30 分钟。点击“重试”即可再次发送同一条消息，无需重新发送。\n如果持续出现，请运行 /status 检查 OpenCode 是否可达。",
+  "bot.prompt_retry_button": "🔁 重试发送",
+  "bot.prompt_retry_started": "正在重试发送…",
+  "bot.prompt_retry_expired": "⌛ 重试已过期，请重新发送消息。",
   "bot.prompt_send_error_session_not_found":
     "⚠️ 这条消息发送失败，因为当前活动会话已不可用。\n\n原因：该会话可能已被重置、切换或删除。\n建议：先用 /sessions 选择会话，或用 /new 创建新会话，然后再重发消息。",
   "bot.session_error": "🔴 OpenCode 返回错误：{message}",

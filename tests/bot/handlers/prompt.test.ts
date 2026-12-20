@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Context } from "grammy";
 import { consumePromptResponseMode, processUserPrompt } from "../../../src/bot/handlers/prompt.js";
+import { handlePromptRetryCallback } from "../../../src/bot/handlers/prompt-retry.js";
+import { clearFailedPromptsForTests } from "../../../src/bot/failed-prompt-store.js";
 import { t } from "../../../src/i18n/index.js";
 
 const mocked = vi.hoisted(() => ({
@@ -187,6 +189,7 @@ describe("bot/handlers/prompt", () => {
     mocked.safeBackgroundTaskMock.mockReset();
     mocked.sessionStatusMock.mockReset();
     mocked.sessionPromptAsyncMock.mockReset();
+    clearFailedPromptsForTests();
 
     mocked.getCurrentProjectMock.mockReturnValue({ id: "project-1", worktree: "/repo/app" });
     mocked.isTtsEnabledMock.mockReturnValue(false);
@@ -354,6 +357,63 @@ describe("bot/handlers/prompt", () => {
     expect(request.parts[0].text).toContain("already transcribed");
     expect(request.parts[0].text).toContain("Do not transcribe it again");
     expect(request.parts[0].text).not.toContain("[Attachment: file_943.ogg");
+  });
+
+  it("keeps a failed prompt and retries the same payload from the Retry button", async () => {
+    mocked.getScheduledTaskTopicByChatAndThreadMock.mockResolvedValue(null);
+    mocked.sessionPromptAsyncMock.mockResolvedValueOnce({
+      error: new Error("UnexpectedStatus: 500"),
+    });
+    const sendMessage = vi.fn().mockResolvedValue({ message_id: 1 });
+    const bot = { api: { sendMessage } } as unknown as Bot<Context>;
+    const ctx = createContext();
+
+    await processUserPrompt(ctx, "Recovered voice transcript", {
+      bot,
+      ensureEventSubscription: vi.fn(),
+    });
+
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    const [chatId, errorText, options] = sendMessage.mock.calls[0];
+    expect(chatId).toBe(-100123);
+    expect(errorText).toContain("kept the message");
+    const button = options.reply_markup.inline_keyboard[0][0];
+    expect(button.callback_data).toMatch(/^rp:[0-9a-f]+$/);
+    const firstOptions = mocked.sessionPromptAsyncMock.mock.calls[0][0];
+
+    mocked.sessionPromptAsyncMock.mockResolvedValueOnce({ error: null });
+    const answerCallbackQuery = vi.fn().mockResolvedValue(undefined);
+    const callbackCtx = {
+      callbackQuery: { data: button.callback_data },
+      answerCallbackQuery,
+      chat: ctx.chat,
+      from: ctx.from,
+    } as unknown as Context;
+    const handled = await handlePromptRetryCallback(callbackCtx);
+
+    expect(handled).toBe(true);
+    expect(answerCallbackQuery).toHaveBeenCalledWith({
+      text: t("bot.prompt_retry_started"),
+    });
+    expect(mocked.sessionPromptAsyncMock).toHaveBeenCalledTimes(2);
+    expect(mocked.sessionPromptAsyncMock.mock.calls[1][0]).toEqual(firstOptions);
+  });
+
+  it("expires the Retry button after it was used once", async () => {
+    const answerCallbackQuery = vi.fn().mockResolvedValue(undefined);
+    const callbackCtx = {
+      callbackQuery: { data: "rp:deadbeef" },
+      answerCallbackQuery,
+      chat: { id: -100123, type: "supergroup" },
+      from: { id: 42 },
+    } as unknown as Context;
+
+    const handled = await handlePromptRetryCallback(callbackCtx);
+
+    expect(handled).toBe(true);
+    expect(answerCallbackQuery).toHaveBeenCalledWith({
+      text: t("bot.prompt_retry_expired"),
+    });
   });
 
   it("prepends the sender origin header to the prompt text", async () => {
