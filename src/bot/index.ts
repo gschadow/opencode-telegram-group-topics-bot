@@ -1928,67 +1928,73 @@ export function createBot(): Bot<Context> {
 
     const caption = ctx.message.caption || "";
 
-    try {
-      // Get the largest photo (last element in array)
-      const largestPhoto = photos[photos.length - 1];
+    // Get the largest photo (last element in array)
+    const largestPhoto = photos[photos.length - 1];
 
-      // Check model capabilities (the model belongs to the session; when it has
-      // none yet the backend decides, so do not block on a guess)
-      const scopeKey = getScopeFromContext(ctx)?.key ?? GLOBAL_SCOPE_KEY;
-      const sessionModel = await readScopeSessionModel(scopeKey);
-      const capabilities = sessionModel?.providerID
-        ? await getModelCapabilities(sessionModel.providerID, sessionModel.modelID)
-        : null;
+    // Check model capabilities (the model belongs to the session; when it has
+    // none yet the backend decides, so do not block on a guess)
+    const scopeKey = getScopeFromContext(ctx)?.key ?? GLOBAL_SCOPE_KEY;
+    const sessionModel = await readScopeSessionModel(scopeKey);
+    const capabilities = sessionModel?.providerID
+      ? await getModelCapabilities(sessionModel.providerID, sessionModel.modelID)
+      : null;
 
-      if (capabilities && !supportsInput(capabilities, "image")) {
-        logger.warn(
-          `[Bot] Model ${sessionModel?.providerID}/${sessionModel?.modelID} doesn't support image input`,
-        );
-        await ctx.reply(t("bot.photo_model_no_image"));
+    if (capabilities && !supportsInput(capabilities, "image")) {
+      logger.warn(
+        `[Bot] Model ${sessionModel?.providerID}/${sessionModel?.modelID} doesn't support image input`,
+      );
+      await ctx.reply(t("bot.photo_model_no_image"));
 
-        // Fall back to caption-only if present
-        if (caption.trim().length > 0) {
-          botInstance = bot;
-          rememberScopeTarget(ctx);
-          const promptDeps = { bot, ensureEventSubscription, prepareSessionForPrompt };
-          await processUserPrompt(ctx, caption, promptDeps);
-        }
-        return;
+      // Fall back to caption-only if present
+      if (caption.trim().length > 0) {
+        botInstance = bot;
+        rememberScopeTarget(ctx);
+        const promptDeps = { bot, ensureEventSubscription, prepareSessionForPrompt };
+        await processUserPrompt(ctx, caption, promptDeps);
       }
+      return;
+    }
 
-      // Download photo
-      await ctx.reply(t("bot.photo_downloading"));
-      const downloadedFile = await downloadTelegramFile(ctx.api, largestPhoto.file_id);
-
-      let dataUri: string;
-      try {
-        // Convert to data URI (Telegram always converts photos to JPEG)
-        const buffer = await fs.readFile(downloadedFile.localPath);
-        dataUri = toDataUri(buffer, "image/jpeg");
-      } finally {
+    // Download photo. Only download errors are reported as such; the prompt
+    // path handles its own failures (and a Telegram 429 is retried by the rate
+    // limiter instead of surfacing here as "Failed to download photo").
+    let downloadedFile: Awaited<ReturnType<typeof downloadTelegramFile>> | undefined;
+    let dataUri: string;
+    try {
+      downloadedFile = await downloadTelegramFile(ctx.api, largestPhoto.file_id);
+      // Convert to data URI (Telegram always converts photos to JPEG)
+      const buffer = await fs.readFile(downloadedFile.localPath);
+      dataUri = toDataUri(buffer, "image/jpeg");
+    } catch (err) {
+      logger.error("[Bot] Error downloading photo:", err);
+      await ctx.reply(t("bot.photo_download_error"));
+      return;
+    } finally {
+      if (downloadedFile) {
         await removeDownloadedFile(downloadedFile.localPath);
       }
-
-      // Create file part
-      const filePart: FilePartInput = {
-        type: "file",
-        mime: "image/jpeg",
-        filename: "photo.jpg",
-        url: dataUri,
-      };
-
-      logger.info(`[Bot] Sending photo (${downloadedFile.fileSize} bytes) with prompt`);
-
-      botInstance = bot;
-      rememberScopeTarget(ctx);
-
-      // Send via processUserPrompt with file part
-      const promptDeps = { bot, ensureEventSubscription, prepareSessionForPrompt };
-      await processUserPrompt(ctx, caption, promptDeps, [filePart]);
-    } catch (err) {
-      logger.error("[Bot] Error handling photo message:", err);
-      await ctx.reply(t("bot.photo_download_error"));
     }
+
+    if (!downloadedFile) {
+      return;
+    }
+
+    // Create file part
+    const filePart: FilePartInput = {
+      type: "file",
+      mime: "image/jpeg",
+      filename: "photo.jpg",
+      url: dataUri,
+    };
+
+    logger.info(`[Bot] Sending photo (${downloadedFile.fileSize} bytes) with prompt`);
+
+    botInstance = bot;
+    rememberScopeTarget(ctx);
+
+    // Send via processUserPrompt with file part
+    const promptDeps = { bot, ensureEventSubscription, prepareSessionForPrompt };
+    await processUserPrompt(ctx, caption, promptDeps, [filePart]);
   });
 
   // Document message handler (PDF and text files)

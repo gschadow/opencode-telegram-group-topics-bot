@@ -206,7 +206,18 @@ export class TelegramRateLimiter {
   private async executeWithRetryAfter<T>(method: string, run: () => Promise<T>): Promise<T> {
     while (true) {
       try {
-        return await run();
+        const result = await run();
+        // grammY rate-limit transformers sit below Api.callApi(), so a
+        // Telegram 429 arrives as a raw { ok: false, error_code: 429 } response
+        // rather than a thrown GrammyError. Handle both shapes.
+        const retryAfterMs = getTelegramRetryAfterMs(result);
+        if (!retryAfterMs) {
+          return result;
+        }
+
+        const delayMs = retryAfterMs + 100;
+        logger.info(`[RateLimiter] Telegram rate limit for ${method}; retry in ${delayMs}ms`);
+        await sleep(delayMs);
       } catch (error) {
         const retryAfterMs = getTelegramRetryAfterMs(error);
         if (!retryAfterMs) {
@@ -405,6 +416,16 @@ export class TelegramRateLimiter {
     }
   }
 
+  private scheduleRetry(job: QueueJob, retryAfterMs: number): "retry" {
+    const delayMs = retryAfterMs + 100;
+    job.notBefore = Date.now() + delayMs;
+    if (job.chatId !== null) {
+      this.penaltyUntilByChat.set(job.chatId, Date.now() + delayMs);
+    }
+    logger.info(`[RateLimiter] Telegram rate limit for ${job.method}; retry in ${delayMs}ms`);
+    return "retry";
+  }
+
   private async executeJob(job: QueueJob): Promise<"done" | "retry"> {
     if (job.dedupeKey !== null) {
       this.inFlightChatActions.add(job.dedupeKey);
@@ -412,7 +433,19 @@ export class TelegramRateLimiter {
 
     try {
       const result = await job.run();
-      this.markSent(job);
+      // Transformers see the raw Bot API response, not a GrammyError: a 429
+      // is returned as { ok: false, error_code: 429, ... }. Retry it here —
+      // catching only thrown errors let every real flood-control 429 through
+      // to the caller, which reported it as a failed download.
+      const retryAfterMs = getTelegramRetryAfterMs(result);
+      if (retryAfterMs) {
+        return this.scheduleRetry(job, retryAfterMs);
+      }
+
+      const failed = typeof result === "object" && result !== null && Reflect.get(result, "ok") === false;
+      if (!failed) {
+        this.markSent(job);
+      }
       for (const resolve of job.resolves) {
         resolve(result);
       }
@@ -426,13 +459,7 @@ export class TelegramRateLimiter {
         return "done";
       }
 
-      const delayMs = retryAfterMs + 100;
-      job.notBefore = Date.now() + delayMs;
-      if (job.chatId !== null) {
-        this.penaltyUntilByChat.set(job.chatId, Date.now() + delayMs);
-      }
-      logger.info(`[RateLimiter] Telegram rate limit for ${job.method}; retry in ${delayMs}ms`);
-      return "retry";
+      return this.scheduleRetry(job, retryAfterMs);
     } finally {
       if (job.dedupeKey !== null) {
         this.inFlightChatActions.delete(job.dedupeKey);

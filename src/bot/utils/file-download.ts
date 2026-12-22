@@ -75,9 +75,14 @@ function streamUrlToFileInternal(
     const targetUrl = new URL(url);
     const requestModule = targetUrl.protocol === "http:" ? http : https;
 
+    // Never fall back to the global agent: since Node 19 its keepAlive socket
+    // pool has a 5 s timeout, which made these downloads fail after 5 s with a
+    // misleading "timed out after 60000ms" until the retry happened to reuse a
+    // fresh socket. `agent: false` gives each download its own non-pooled
+    // socket that honours request.setTimeout(TELEGRAM_DOWNLOAD_TIMEOUT_MS).
     const request = requestModule.get(
       targetUrl,
-      { agent: getTelegramDownloadAgent() },
+      { agent: getTelegramDownloadAgent() ?? false },
       (response) => {
         const statusCode = response.statusCode ?? 0;
 

@@ -435,4 +435,76 @@ describe("bot/telegram-rate-limiter", () => {
 
     vi.useRealTimers();
   });
+
+  it("retries a raw grammY 429 response returned by the transformer chain", async () => {
+    vi.useFakeTimers();
+
+    const limiter = new TelegramRateLimiter();
+    const order: string[] = [];
+    let attempts = 0;
+
+    // grammY transformers sit below Api.callApi(): a 429 arrives as a raw
+    // response object with ok:false, not as a thrown GrammyError.
+    const job = limiter.enqueue(
+      "sendMessage",
+      { chat_id: -1001, message_thread_id: 77 },
+      async () => {
+        attempts += 1;
+        order.push(`attempt-${attempts}`);
+        if (attempts === 1) {
+          return {
+            ok: false,
+            error_code: 429,
+            description: "Too Many Requests: retry after 22",
+            parameters: { retry_after: 22 },
+          };
+        }
+        return { ok: true, result: { message_id: 1 } };
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(order).toEqual(["attempt-1"]);
+
+    await vi.advanceTimersByTimeAsync(22_500);
+    await expect(job).resolves.toEqual({ ok: true, result: { message_id: 1 } });
+    expect(order).toEqual(["attempt-1", "attempt-2"]);
+
+    vi.useRealTimers();
+  });
+
+  it("retries a raw grammY 429 for non-queued Telegram methods", async () => {
+    vi.useFakeTimers();
+
+    const limiter = new TelegramRateLimiter();
+    const order: string[] = [];
+    let attempts = 0;
+
+    const job = limiter.enqueue(
+      "editGeneralForumTopic",
+      { chat_id: -1001, name: "Session Control" },
+      async () => {
+        attempts += 1;
+        order.push(`attempt-${attempts}`);
+        if (attempts === 1) {
+          return {
+            ok: false,
+            error_code: 429,
+            description: "Too Many Requests: retry after 5",
+            parameters: { retry_after: 5 },
+          };
+        }
+        return { ok: true, result: true };
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(order).toEqual(["attempt-1"]);
+
+    await vi.advanceTimersByTimeAsync(5_500);
+    await expect(job).resolves.toEqual({ ok: true, result: true });
+    expect(order).toEqual(["attempt-1", "attempt-2"]);
+
+    vi.useRealTimers();
+  });
 });
