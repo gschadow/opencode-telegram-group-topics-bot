@@ -1345,6 +1345,85 @@ export function getCurrentProject(scopeKey: string = GLOBAL_SCOPE_KEY): ProjectI
   return project ? cloneProjectInfo(project) : undefined;
 }
 
+function normalizeWorktreePath(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.length <= 1) {
+    return trimmed || "/";
+  }
+  return trimmed.replace(/[\\/]+$/g, "");
+}
+
+function directoryInsideWorktree(directory: string, worktree: string): boolean {
+  const normalizedDirectory = normalizeWorktreePath(directory);
+  const normalizedWorktree = normalizeWorktreePath(worktree);
+  if (!normalizedDirectory || !normalizedWorktree) {
+    return false;
+  }
+  if (normalizedDirectory === normalizedWorktree) {
+    return true;
+  }
+  return normalizedDirectory.startsWith(
+    normalizedWorktree === "/" ? "/" : `${normalizedWorktree}/`,
+  );
+}
+
+function collectGroupProjects(group: GroupSettings | undefined): ProjectInfo[] {
+  if (!group) {
+    return [];
+  }
+  const projects: ProjectInfo[] = [];
+  if (group.general?.project) {
+    projects.push(group.general.project);
+  }
+  for (const topic of Object.values(group.topics ?? {})) {
+    if (topic.project) {
+      projects.push(topic.project);
+    }
+  }
+  return projects;
+}
+
+/** Telegram groups whose project selection matches the session directory, preferring the deepest worktree. */
+export function getGroupChatIdsForSessionDirectory(directory: string): number[] {
+  const matches: Array<{ chatId: number; depth: number }> = [];
+  for (const [chatIdKey, group] of Object.entries(currentSettings.groups ?? {})) {
+    const chatId = Number(chatIdKey);
+    if (!Number.isFinite(chatId)) {
+      continue;
+    }
+    let depth = -1;
+    for (const project of collectGroupProjects(group)) {
+      if (!project.worktree || !directoryInsideWorktree(directory, project.worktree)) {
+        continue;
+      }
+      depth = Math.max(depth, normalizeWorktreePath(project.worktree).length);
+    }
+    if (depth >= 0) {
+      matches.push({ chatId, depth });
+    }
+  }
+  if (matches.length === 0) {
+    return [];
+  }
+  const deepest = Math.max(...matches.map((match) => match.depth));
+  return Array.from(new Set(matches.filter((match) => match.depth === deepest).map((match) => match.chatId)));
+}
+
+/** Project info already stored for a group (general or topic) that contains the session directory. */
+export function getGroupProjectForSessionDirectory(
+  chatId: number,
+  directory: string,
+): ProjectInfo | undefined {
+  const group = currentSettings.groups?.[String(chatId)];
+  const candidates = collectGroupProjects(group)
+    .filter((project) => project.worktree && directoryInsideWorktree(directory, project.worktree))
+    .sort(
+      (left, right) =>
+        normalizeWorktreePath(right.worktree).length - normalizeWorktreePath(left.worktree).length,
+    );
+  return candidates[0] ? cloneProjectInfo(candidates[0]) : undefined;
+}
+
 export function setCurrentProject(
   projectInfo: ProjectInfo,
   scopeKey: string = GLOBAL_SCOPE_KEY,

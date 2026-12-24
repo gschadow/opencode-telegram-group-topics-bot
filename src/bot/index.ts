@@ -71,6 +71,7 @@ import { ingestSessionInfoForCache } from "../session/cache-manager.js";
 import { logger } from "../utils/logger.js";
 import { safeBackgroundTask } from "../utils/safe-background-task.js";
 import { formatLateralPromptNotice } from "./utils/lateral-prompt.js";
+import { startControlServer, stopControlServer } from "./control-server.js";
 import { pinnedMessageManager } from "../pinned/manager.js";
 import { taskCreationManager } from "../scheduled-task/creation-manager.js";
 import { t } from "../i18n/index.js";
@@ -2111,6 +2112,15 @@ export function createBot(): Bot<Context> {
 
   restoreBoundSessionSubscriptions();
 
+  if (process.env.OPENCODE_TELEGRAM_CONTROL_SERVER !== "0") {
+    void startControlServer({
+      getBot: () => botInstance,
+      ensureEventSubscription,
+    }).catch((error) => {
+      logger.error("[Bot] Failed to start control server", error);
+    });
+  }
+
   return bot;
 }
 
@@ -2120,6 +2130,7 @@ export function cleanupBotRuntime(reason: string): void {
   void liveStream.clearAll(reason);
   sharedEventCallback = null;
   stopEventListening();
+  stopControlServer();
   initializedCommandChats.clear();
   renamedGeneralTopicChats.clear();
   botInstance = null;
