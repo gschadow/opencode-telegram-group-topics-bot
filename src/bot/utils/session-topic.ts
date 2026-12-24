@@ -4,12 +4,12 @@ import { keyboardManager } from "../../keyboard/manager.js";
 import { getStoredModel } from "../../model/manager.js";
 import { pinnedMessageManager } from "../../pinned/manager.js";
 import { ingestSessionInfoForCache } from "../../session/cache-manager.js";
+import { setCurrentSession } from "../../session/manager.js";
 import {
   TOPIC_SESSION_STATUS,
   getCurrentProject,
   setCurrentAgent,
   setCurrentProject,
-  setCurrentSession,
   type ProjectInfo,
 } from "../../settings/manager.js";
 import { summaryAggregator } from "../../summary/aggregator.js";
