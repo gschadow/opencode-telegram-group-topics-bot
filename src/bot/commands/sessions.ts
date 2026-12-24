@@ -301,31 +301,63 @@ function topicLinkForSession(ctx: Context, sessionId: string): string | null {
     : buildTopicThreadLinkForChatId(binding.chatId, binding.threadId);
 }
 
-function formatSearchHits(ctx: Context, hits: SessionSearchHit[]): string {
-  return hits
-    .slice(0, SEARCH_RESULTS_MAX)
-    .map((hit) => {
-      const lines = [
-        t("sessions.search.item", {
-          title: hit.title,
-          project: hit.directory,
-          date: formatSearchDate(hit.updated),
-          id: hit.id,
-        }),
-      ];
+/** Telegram rejects a message longer than 4096 UTF-16 code units. Keep a
+ * margin for the header and hint and stop adding hits when the budget is gone:
+ * 15 hits with title + path + link + snippet overflow easily, and an overflow
+ * is not a shortened message but a failed send ("message is too long"). */
+const SEARCH_TEXT_BUDGET = 3600;
+const SEARCH_SNIPPET_MAX = 140;
 
-      const url = topicLinkForSession(ctx, hit.id);
-      if (url) {
-        lines.push(t("sessions.search.topic_link", { url }));
-      }
+function formatSearchHit(ctx: Context, hit: SessionSearchHit): string {
+  const lines = [
+    t("sessions.search.item", {
+      title: hit.title,
+      project: hit.directory,
+      date: formatSearchDate(hit.updated),
+      id: hit.id,
+    }),
+  ];
 
-      if (hit.snippet) {
-        lines.push(t("sessions.search.snippet", { snippet: hit.snippet }));
-      }
+  const url = topicLinkForSession(ctx, hit.id);
+  if (url) {
+    lines.push(t("sessions.search.topic_link", { url }));
+  }
 
-      return lines.join("\n");
-    })
-    .join("\n\n");
+  if (hit.snippet) {
+    const snippet =
+      hit.snippet.length > SEARCH_SNIPPET_MAX
+        ? `${hit.snippet.slice(0, SEARCH_SNIPPET_MAX).trimEnd()}…`
+        : hit.snippet;
+    lines.push(t("sessions.search.snippet", { snippet }));
+  }
+
+  return lines.join("\n");
+}
+
+/**
+ * Format as many hits as fit in `budget` characters. Returns how many were
+ * shown so the caller can say "…and N more" instead of letting Telegram reject
+ * the whole message.
+ */
+function formatSearchHits(
+  ctx: Context,
+  hits: SessionSearchHit[],
+  budget: number = SEARCH_TEXT_BUDGET,
+): { text: string; shown: number } {
+  const blocks: string[] = [];
+  let used = 0;
+
+  for (const hit of hits.slice(0, SEARCH_RESULTS_MAX)) {
+    const block = formatSearchHit(ctx, hit);
+    const cost = block.length + (blocks.length > 0 ? 2 : 0);
+    if (blocks.length > 0 && used + cost > budget) {
+      break;
+    }
+    blocks.push(block);
+    used += cost;
+  }
+
+  return { text: blocks.join("\n\n"), shown: blocks.length };
 }
 
 async function editOrReplySearchResult(
@@ -370,12 +402,13 @@ async function searchSessions(
 
   if (localHits.length > 0) {
     if (isTopicScope(scope)) {
+      const header = t("sessions.search.header", { query, project: projectLabel });
       const hint = t("sessions.search.topic_hint", {
         query,
         project: projectLabel,
       });
       await ctx.reply(
-        `${t("sessions.search.header", { query, project: projectLabel })}\n\n${formatSearchHits(ctx, localHits)}\n\n${hint}`,
+        composeSearchMessage(ctx, header, localHits, [hint]),
         sendOptions,
       );
       return;
@@ -397,12 +430,15 @@ async function searchSessions(
 
   if (otherProjectHits.length > 0) {
     await ctx.reply(
-      [
-        t("sessions.search.no_local", { query, project: projectLabel }),
-        t("sessions.search.header_other", { query }),
-        formatSearchHits(ctx, otherProjectHits),
-        t("sessions.search.switch_project"),
-      ].join("\n\n"),
+      composeSearchMessage(
+        ctx,
+        [
+          t("sessions.search.no_local", { query, project: projectLabel }),
+          t("sessions.search.header_other", { query }),
+        ].join("\n\n"),
+        otherProjectHits,
+        [t("sessions.search.switch_project")],
+      ),
       sendOptions,
     );
     return;
@@ -413,22 +449,55 @@ async function searchSessions(
     directory: currentProject?.worktree,
   });
 
-  let text: string;
-  if (hits.length > 0) {
-    text = `${t("sessions.search.header_deep", { query })}\n\n${formatSearchHits(ctx, hits)}`;
-  } else {
-    text = t("sessions.search.empty", { query });
+  if (hits.length === 0) {
+    let empty = t("sessions.search.empty", { query });
+    if (truncated) {
+      empty += `\n\n${t("sessions.search.truncated")}`;
+    }
+    await editOrReplySearchResult(ctx, loading.message_id, empty, threadId);
+    return;
   }
 
+  const footers: string[] = [];
   if (truncated) {
-    text += `\n\n${t("sessions.search.truncated")}`;
+    footers.push(t("sessions.search.truncated"));
+  }
+  if (isTopicScope(scope)) {
+    footers.push(t("sessions.search.topic_hint", { query, project: projectLabel }));
   }
 
-  if (isTopicScope(scope) && hits.length > 0) {
-    text += `\n\n${t("sessions.search.topic_hint", { query, project: projectLabel })}`;
-  }
+  await editOrReplySearchResult(
+    ctx,
+    loading.message_id,
+    composeSearchMessage(ctx, t("sessions.search.header_deep", { query }), hits, footers),
+    threadId,
+  );
+}
 
-  await editOrReplySearchResult(ctx, loading.message_id, text, threadId);
+/**
+ * Header, as many hits as fit in one Telegram message, footer. The bot used to
+ * join everything and let the API reject it ("message is too long"), which
+ * surfaced as "OpenCode Server is unavailable" for a perfectly good search.
+ */
+export function composeSearchMessage(
+  ctx: Context,
+  header: string,
+  hits: SessionSearchHit[],
+  footers: string[],
+): string {
+  const footer = footers.filter(Boolean).join("\n\n");
+  const budget = Math.max(SEARCH_TEXT_BUDGET - header.length - footer.length - 8, 400);
+  const { text, shown } = formatSearchHits(ctx, hits, budget);
+  const remaining = hits.length - shown;
+
+  return [
+    header,
+    text,
+    remaining > 0 ? `… +${remaining} more` : "",
+    footer,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 export async function handleSessionSelect(ctx: Context): Promise<boolean> {

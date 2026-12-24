@@ -17,6 +17,19 @@ const TELEGRAM_DOWNLOAD_MAX_REDIRECTS = 3;
 const TELEGRAM_DOWNLOAD_MAX_ATTEMPTS = 3;
 const TELEGRAM_DOWNLOAD_RETRY_BASE_DELAY_MS = 500;
 const DOWNLOAD_TEMP_DIR = path.join(os.tmpdir(), "opencode-telegram-bot-downloads");
+/**
+ * Attachments the session is expected to keep working with (EPUB and friends)
+ * must outlive the temp file, so they are copied here and the path is handed to
+ * the agent. Temp files are deleted as soon as the prompt has been dispatched,
+ * which is right for one-shot reads but wrong for "work on this book".
+ */
+const PERSISTED_ATTACHMENTS_DIR = path.join(
+  os.homedir(),
+  ".local",
+  "share",
+  "opencode",
+  "attachments",
+);
 
 export interface DownloadedFile {
   /** Absolute path to the downloaded file on the local filesystem. */
@@ -270,6 +283,32 @@ export function isRetryableDownloadError(error: unknown): boolean {
  */
 export async function removeDownloadedFile(localPath: string): Promise<void> {
   await fsPromises.rm(localPath, { force: true }).catch(() => {});
+}
+
+/**
+ * Copy a downloaded file into the persistent attachments directory so the agent
+ * can keep reading it after the temp file is removed.
+ *
+ * @returns absolute path of the persisted copy
+ */
+export async function persistDownloadedFile(
+  downloadedFile: DownloadedFile,
+  preferredName?: string,
+): Promise<string> {
+  await fsPromises.mkdir(PERSISTED_ATTACHMENTS_DIR, { recursive: true });
+
+  const rawName = preferredName?.trim() || downloadedFile.fileName;
+  const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120) || "file";
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const targetPath = path.join(PERSISTED_ATTACHMENTS_DIR, `${stamp}-${safeName}`);
+
+  await fsPromises.copyFile(downloadedFile.localPath, targetPath);
+  logger.info(`[FileDownload] Persisted attachment at ${targetPath}`);
+  return targetPath;
+}
+
+export function getPersistedAttachmentsDir(): string {
+  return PERSISTED_ATTACHMENTS_DIR;
 }
 
 /**

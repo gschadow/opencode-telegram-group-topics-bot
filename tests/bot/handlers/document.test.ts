@@ -186,6 +186,66 @@ describe("bot/handlers/document", () => {
     });
   });
 
+  describe("EPUB files", () => {
+    it("persists the epub and hands the path to the agent", async () => {
+      const { ctx, replyMock } = createDocumentContext({
+        document: {
+          file_id: "epub-file-id",
+          file_unique_id: "epub-unique-id",
+          file_name: "book.epub",
+          mime_type: "application/epub+zip",
+          file_size: 2048,
+        },
+        caption: "summarise this",
+      } as Partial<Context["message"]>);
+      const { deps, processPromptMock, downloadMock } = createDocumentDeps({
+        persistFile: vi.fn(async () => "/persisted/book.epub"),
+      });
+
+      await handleDocumentMessage(ctx, deps);
+
+      expect(replyMock).toHaveBeenCalledWith(t("bot.file_downloading"));
+      expect(downloadMock).toHaveBeenCalled();
+      expect(deps.persistFile).toHaveBeenCalledWith(
+        expect.objectContaining({ fileName: "test.txt" }),
+        "book.epub",
+      );
+      expect(processPromptMock).toHaveBeenCalledWith(
+        ctx,
+        expect.stringContaining("/persisted/book.epub"),
+        deps,
+      );
+      expect(processPromptMock).toHaveBeenCalledWith(
+        ctx,
+        expect.stringContaining("summarise this"),
+        deps,
+      );
+    });
+
+    it("treats an octet-stream .epub by extension", async () => {
+      const { ctx } = createDocumentContext({
+        document: {
+          file_id: "epub2",
+          file_unique_id: "epub2-unique",
+          file_name: "Book.EPUB",
+          mime_type: "application/octet-stream",
+          file_size: 1024,
+        },
+      } as Partial<Context["message"]>);
+      const { deps, processPromptMock } = createDocumentDeps({
+        persistFile: vi.fn(async () => "/persisted/Book.EPUB"),
+      });
+
+      await handleDocumentMessage(ctx, deps);
+
+      expect(processPromptMock).toHaveBeenCalledWith(
+        ctx,
+        expect.stringContaining("/persisted/Book.EPUB"),
+        deps,
+      );
+    });
+  });
+
   describe("PDF files", () => {
     it("downloads and sends PDF when model supports it", async () => {
       const { ctx, replyMock } = createDocumentContext({

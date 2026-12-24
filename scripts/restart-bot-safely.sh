@@ -14,9 +14,12 @@
 #   scripts/restart-bot-safely.sh --timeout 600   # give up waiting after 10 min
 #   scripts/restart-bot-safely.sh --force         # restart now, even if busy
 #   scripts/restart-bot-safely.sh --dry-run       # show what would happen
-#   scripts/restart-bot-safely.sh --settle 20     # wait 20 s after the last turn
-#                                                  (safe when the deploy itself
-#                                                   runs from a live session)
+#   scripts/restart-bot-safely.sh --settle 60     # wait 60 s after the last turn
+#                                                  (use this when the deploy itself
+#                                                   runs from a live session: the
+#                                                   bot needs time to stream the
+#                                                   final message - 20 s was not
+#                                                   enough, ses_dd667a6b, 2026-12-02)
 #
 # Environment:
 #   OPENCODE_BOT_ENV     env file with OPENCODE_API_URL + credentials
@@ -28,7 +31,11 @@ set -euo pipefail
 ENV_FILE="${OPENCODE_BOT_ENV:-$HOME/.config/opencode-telegram-group-topics-bot/.env}"
 BOT_UNIT="${BOT_UNIT:-opencode-telegram.service}"
 POLL_INTERVAL_SEC="${POLL_INTERVAL_SEC:-5}"
-SETTLE_SEC="${SETTLE_SEC:-0}"
+# Default 45 s, not 0: a session reports "idle" before the bot has finished
+# streaming its final message. Restarting in that gap truncates the answer on
+# the user's screen (seen 2026-12-02: idle 07:19:12, final stream 07:19:30,
+# restart 07:19:34 -> last sentence lost).
+SETTLE_SEC="${SETTLE_SEC:-45}"
 TIMEOUT_SEC=3600
 FORCE=0
 DRY_RUN=0

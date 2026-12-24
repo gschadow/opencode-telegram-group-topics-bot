@@ -288,9 +288,9 @@ export const en = {
     "ℹ️ In General, `/sessions {query}` opens the matching session as a topic.",
   "sessions.search.switch_project": "ℹ️ Switch with /projects to open it.",
   "sessions.search.loading":
-    "🔎 Searching titles and the start/end of recent sessions for “{query}”…",
+    "🔎 Searching every session for “{query}”…",
   "sessions.search.empty":
-    "🔎 No session matches “{query}” in titles or in the start/end of recent sessions.",
+    "🔎 No session matches “{query}” — try fewer or more distinctive words.",
   "sessions.search.truncated":
     "⏱ Search budget reached before scanning every session; refine the keyword for a complete scan.",
 

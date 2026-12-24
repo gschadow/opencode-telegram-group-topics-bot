@@ -5,9 +5,11 @@ import { processUserPrompt, type ProcessPromptDeps } from "./prompt.js";
 import {
   downloadTelegramFile,
   removeDownloadedFile,
+  persistDownloadedFile,
   toDataUri,
   isTextMimeType,
   isFileSizeAllowed,
+  formatFileSize,
   type DownloadedFile,
 } from "../utils/file-download.js";
 import { getModelCapabilities, supportsInput } from "../../model/capabilities.js";
@@ -27,6 +29,7 @@ export interface DocumentHandlerDeps extends ProcessPromptDeps {
     modelId: string,
   ) => Promise<Model["capabilities"] | null>;
   getStoredModel?: () => { providerID: string; modelID: string } | Promise<{ providerID: string; modelID: string } | null>;
+  persistFile?: (file: DownloadedFile, preferredName?: string) => Promise<string>;
   processPrompt?: (
     ctx: Context,
     text: string,
@@ -43,6 +46,7 @@ export async function handleDocumentMessage(
   const getCapabilities = deps.getModelCapabilities ?? getModelCapabilities;
   const getStored = deps.getStoredModel ?? (() => readScopeSessionModel(getScopeKeyFromContext(ctx)));
   const processPrompt = deps.processPrompt ?? processUserPrompt;
+  const persistFile = deps.persistFile ?? persistDownloadedFile;
 
   const doc = ctx.message?.document;
   if (!doc) {
@@ -129,9 +133,43 @@ export async function handleDocumentMessage(
       return;
     }
 
+    if (isEpubDocument(mimeType, filename)) {
+      await ctx.reply(t("bot.file_downloading"));
+      const downloadedFile = await downloadFile(ctx.api, doc.file_id);
+
+      try {
+        const persistedPath = await persistFile(downloadedFile, filename);
+        const promptWithFile =
+          `--- Attached EPUB saved to ${persistedPath} ` +
+          `(${formatFileSize(downloadedFile.fileSize)}) ---\n` +
+          `The file is on disk; read it from that path (do not re-download it).\n\n${caption}`;
+
+        logger.info(
+          `[Document] Persisted EPUB (${downloadedFile.fileSize} bytes, ${filename}) to ${persistedPath}`,
+        );
+
+        await processPrompt(ctx, promptWithFile, deps);
+      } finally {
+        await removeDownloadedFile(downloadedFile.localPath);
+      }
+      return;
+    }
+
     logger.debug(`[Document] Unsupported document MIME type: ${mimeType}, ignoring`);
   } catch (err) {
     logger.error("[Document] Error handling document message:", err);
     await ctx.reply(t("bot.file_download_error"));
   }
+}
+
+const EPUB_MIME_TYPE = "application/epub+zip";
+
+/**
+ * An EPUB is a zip archive the model cannot read inline, and it is far too big
+ * to send as a prompt. It is persisted to disk and the agent gets the path.
+ * Some clients upload with a generic `application/octet-stream`, so the file
+ * extension is the fallback signal.
+ */
+export function isEpubDocument(mimeType: string, fileName: string): boolean {
+  return mimeType === EPUB_MIME_TYPE || fileName.toLowerCase().endsWith(".epub");
 }
