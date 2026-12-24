@@ -223,20 +223,36 @@ export function translateV2Event(event: OpenCodeEvent): Event | Event[] | null {
     }
 
     case "session.inbox.enqueued": {
-      // Admission of new work. Only synthetic items matter to the bot: they are
-      // the lateral prompts and notices nobody typed into the topic. User items
-      // come from Telegram itself, and the rest are internal (compaction, move).
+      // Admission of new work. Synthetic items matter to the bot (lateral
+      // prompts and notices nobody typed into the topic). A lateral prompt is
+      // now delivered as a normal user message so it is visible in the session;
+      // it still carries metadata.lateral, so announce that too. Ordinary user
+      // items come from Telegram itself; the rest are internal (compaction, move).
       const { sessionID, item } = event.data;
-      if (item.type !== "synthetic") return null;
-      return {
-        type: "session.synthetic",
-        properties: {
-          sessionID,
-          text: item.payload.text,
-          ...(item.payload.description === undefined ? {} : { description: item.payload.description }),
-          ...(item.payload.metadata === undefined ? {} : { metadata: item.payload.metadata }),
-        },
-      };
+      if (item.type === "synthetic") {
+        return {
+          type: "session.synthetic",
+          properties: {
+            sessionID,
+            text: item.payload.text,
+            ...(item.payload.description === undefined ? {} : { description: item.payload.description }),
+            ...(item.payload.metadata === undefined ? {} : { metadata: item.payload.metadata }),
+          },
+        };
+      }
+      if (item.type === "user") {
+        const lateral = item.payload.metadata?.["lateral"];
+        if (!lateral || typeof lateral !== "object") return null;
+        return {
+          type: "session.synthetic",
+          properties: {
+            sessionID,
+            text: item.payload.text,
+            ...(item.payload.metadata === undefined ? {} : { metadata: item.payload.metadata }),
+          },
+        };
+      }
+      return null;
     }
 
     case "session.synthetic": {

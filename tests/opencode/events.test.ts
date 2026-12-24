@@ -297,4 +297,34 @@ describe("translateV2Event", () => {
 
     expect(translated).toBeNull();
   });
+
+  it("maps an admitted lateral user item to session.synthetic for the Telegram notice", () => {
+    const translated = translateV2Event({
+      type: "session.inbox.enqueued",
+      data: {
+        sessionID: "s1",
+        inboxID: "msg_1",
+        item: {
+          type: "user",
+          delivery: "queue",
+          payload: {
+            text: "[Lateral prompt from another agent session — not from the user]\n\ncheck staging",
+            files: [],
+            agents: [],
+            skills: [],
+            metadata: { lateral: { origin: "s2" } },
+          },
+        },
+      },
+    } as never);
+
+    expect(translated).toEqual({
+      type: "session.synthetic",
+      properties: {
+        sessionID: "s1",
+        text: "[Lateral prompt from another agent session — not from the user]\n\ncheck staging",
+        metadata: { lateral: { origin: "s2" } },
+      },
+    });
+  });
 });
