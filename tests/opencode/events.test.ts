@@ -285,17 +285,45 @@ describe("translateV2Event", () => {
     });
   });
 
-  it("ignores admitted user items, which are already in the conversation", () => {
+  it("ignores admitted Telegram user items marked by the bot", () => {
     const translated = translateV2Event({
       type: "session.inbox.enqueued",
       data: {
         sessionID: "s1",
         inboxID: "msg_1",
-        item: { type: "user", delivery: "queue", payload: { text: "hello" } },
+        item: {
+          type: "user",
+          delivery: "queue",
+          payload: { text: "hello", metadata: { telegram: true } },
+        },
       },
     } as never);
 
     expect(translated).toBeNull();
+  });
+
+  it("announces an external user prompt injected without the Telegram marker", () => {
+    const translated = translateV2Event({
+      type: "session.inbox.enqueued",
+      data: {
+        sessionID: "s1",
+        inboxID: "msg_1",
+        item: {
+          type: "user",
+          delivery: "queue",
+          payload: { text: "SITREP status sync after the twin/PG cutover" },
+        },
+      },
+    } as never);
+
+    expect(translated).toEqual({
+      type: "session.synthetic",
+      properties: {
+        sessionID: "s1",
+        text: "SITREP status sync after the twin/PG cutover",
+        metadata: { lateral: {} },
+      },
+    });
   });
 
   it("maps an admitted lateral user item to session.synthetic for the Telegram notice", () => {

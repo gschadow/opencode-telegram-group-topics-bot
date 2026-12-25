@@ -420,6 +420,8 @@ export type PromptRequest = {
   // message. Use `session.switchModel` / `session.switchAgent` explicitly.
   system?: string;
   messageID?: string;
+  /** Prompt metadata forwarded to the session inbox (e.g. telegram marker). */
+  metadata?: Record<string, unknown>;
 };
 
 export type SessionCreateInput = {
@@ -528,6 +530,10 @@ async function enqueuePrompt(input: PromptRequest): Promise<void> {
     id: input.messageID,
     text: buildPromptText(input),
     files,
+    // Bot-submitted prompts come from Telegram (or a task the bot owns), so
+    // mark them. Any user prompt arriving without this marker was injected by
+    // another session or script and must be shown in the topic.
+    metadata: { ...(input.metadata ?? {}), telegram: true },
   });
 }
 

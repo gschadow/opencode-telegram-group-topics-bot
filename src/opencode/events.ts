@@ -241,14 +241,20 @@ export function translateV2Event(event: OpenCodeEvent): Event | Event[] | null {
         };
       }
       if (item.type === "user") {
-        const lateral = item.payload.metadata?.["lateral"];
-        if (!lateral || typeof lateral !== "object") return null;
+        const metadata = item.payload.metadata ?? {};
+        // Prompts typed into Telegram are marked by the bot itself; do not
+        // announce them back. Anything else is a cross-session/script injection:
+        // sessions.prompt adds metadata.lateral, while oc-dispatch/API callers
+        // may have no marker at all — still show it in the topic.
+        if (metadata["telegram"] === true) return null;
+        const lateral = metadata["lateral"];
         return {
           type: "session.synthetic",
           properties: {
             sessionID,
             text: item.payload.text,
-            ...(item.payload.metadata === undefined ? {} : { metadata: item.payload.metadata }),
+            metadata:
+              lateral && typeof lateral === "object" ? metadata : { ...metadata, lateral: {} },
           },
         };
       }
